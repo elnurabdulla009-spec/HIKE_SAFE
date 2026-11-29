@@ -70,8 +70,15 @@ interface ContactRow {
   name: string;
   phone: string | null;
   telegram_chat_id: number | null;
-  telegram_link_code: string;
+  /** Missing until the Telegram migration (20261128000000) is applied. */
+  telegram_link_code?: string | null;
 }
+
+const CONTACT_COLUMNS = 'id, name, phone, telegram_chat_id, telegram_link_code';
+const CONTACT_COLUMNS_BEFORE_TELEGRAM = 'id, name, phone, telegram_chat_id';
+/** Postgres "undefined column": the database does not have the Telegram migration yet. */
+const isMissingColumn = (r: { error: { code?: string } | null }) => r.error?.code === '42703';
+type Result = { data: unknown; error: { code?: string; message: string } | null };
 
 /** Public username of the HIKE SAFE Telegram bot (not a secret), e.g. EXPO_PUBLIC_TELEGRAM_BOT=HikeSafeAlertsBot. */
 const TELEGRAM_BOT = process.env.EXPO_PUBLIC_TELEGRAM_BOT || null;
@@ -113,7 +120,7 @@ const toContact = (r: ContactRow): TrustedContact => ({
   name: r.name,
   phone: r.phone,
   telegramConnected: r.telegram_chat_id !== null,
-  telegramLink: TELEGRAM_BOT ? `https://t.me/${TELEGRAM_BOT}?start=${encodeURIComponent(r.telegram_link_code)}` : null,
+  telegramLink: TELEGRAM_BOT && r.telegram_link_code ? `https://t.me/${TELEGRAM_BOT}?start=${encodeURIComponent(r.telegram_link_code)}` : null,
 });
 
 /** Turns a Supabase/PostgREST error into an exception. Never leaks raw details to the UI. */
@@ -270,10 +277,10 @@ export function createRealApi(): HikeSafeApi {
     // ── Contacts ──
     async listContacts() {
       await requireUserId();
-      const rows = check(
-        await db().from('trusted_contacts').select('id, name, phone, telegram_chat_id, telegram_link_code').order('created_at'),
-        'Load contacts',
-      ) as ContactRow[];
+      // Works before and after the Telegram migration: without it, Telegram simply stays off.
+      let result: Result = await db().from('trusted_contacts').select(CONTACT_COLUMNS).order('created_at');
+      if (isMissingColumn(result)) result = await db().from('trusted_contacts').select(CONTACT_COLUMNS_BEFORE_TELEGRAM).order('created_at');
+      const rows = check(result, 'Load contacts') as ContactRow[];
       return rows.map(toContact);
     },
 
@@ -282,14 +289,12 @@ export function createRealApi(): HikeSafeApi {
       const name = input.name.trim();
       if (!name) throw new ApiError('INVALID_INPUT', 'Name is required.');
       if (!E164.test(input.phone)) throw new ApiError('INVALID_INPUT', 'Phone must look like +77011234567.');
-      const row = check(
-        await db()
-          .from('trusted_contacts')
-          .insert({ user_id: userId, name, phone: input.phone })
-          .select('id, name, phone, telegram_chat_id, telegram_link_code')
-          .single(),
-        'Add contact',
-      ) as ContactRow;
+      const insert = async (columns: string): Promise<Result> =>
+        db().from('trusted_contacts').insert({ user_id: userId, name, phone: input.phone }).select(columns).single();
+      let result: Result = await insert(CONTACT_COLUMNS);
+      // Before the Telegram migration the column is missing; the failed request inserted nothing, so retry.
+      if (isMissingColumn(result)) result = await insert(CONTACT_COLUMNS_BEFORE_TELEGRAM);
+      const row = check(result, 'Add contact') as ContactRow;
       return toContact(row);
     },
 
