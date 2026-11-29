@@ -6,10 +6,13 @@ import type { Hike } from '../src/domain/types.ts';
 import { Body, Button, Card, Screen, Title, colors } from '../src/components/ui.tsx';
 import { mockApi, mockControls } from '../src/data/mockApi.ts';
 import { usePilot } from '../src/pilot/usePilot.ts';
+import { LanguagePicker } from '../src/components/LanguagePicker.tsx';
+import { useI18n } from '../src/i18n/index.ts';
 
 // Home: decides where the user should be, and shows the next step.
 export default function Home() {
   const pilot = usePilot();
+  const { t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [contacts, setContacts] = useState<TrustedContact[]>([]);
   const [past, setPast] = useState<Hike[]>([]);
@@ -20,7 +23,7 @@ export default function Home() {
       let alive = true;
       (async () => {
         const session = await api.getSession();
-        if (!session) { if (alive) setGoTo('/sign-in'); return; }
+        if (!session) { if (alive) setGoTo('/welcome'); return; }
         const active = await api.getActiveHike();
         if (active) { if (alive) setGoTo({ pathname: '/live', params: { id: active.id } }); return; }
         const [c, p] = await Promise.all([api.listContacts(), api.listPastHikes()]);
@@ -40,36 +43,37 @@ export default function Home() {
   const hasContact = contacts.length > 0;
   return (
     <Screen>
-      <Title>Ready for a hike?</Title>
+      <Title>{t.home.title}</Title>
 
       <Card tone={hasContact ? 'ok' : 'warn'}>
-        <Body>{hasContact ? `Trusted contact: ${contacts.map((c) => c.name).join(', ')}` : 'Step 1: add a trusted contact. They are told if you do not return on time.'}</Body>
-        <Button title={hasContact ? 'Manage contacts' : 'Add trusted contact'} variant={hasContact ? 'secondary' : 'primary'}
+        <Body>{hasContact ? t.home.contactOk(contacts.map((c) => c.name).join(', ')) : t.home.contactMissing}</Body>
+        <Button title={hasContact ? t.home.manageContacts : t.home.addContact} variant={hasContact ? 'secondary' : 'primary'}
           onPress={() => router.push('/contacts')} />
       </Card>
 
       <Card>
-        <Body>Step 2: tell us where you go and when you will be back.</Body>
-        <Button title="Plan a hike" disabled={!hasContact} onPress={() => router.push('/plan')} />
+        <Body>{t.home.step2}</Body>
+        <Button title={t.home.planHike} disabled={!hasContact} onPress={() => router.push('/plan')} />
       </Card>
 
       {past.length > 0 && (
         <Card>
-          <Body>Past hikes</Body>
+          <Body>{t.home.pastHikes}</Body>
           {past.map((h) => (
-            <Body key={h.id} muted>• {h.destination} — {new Date(h.startedAt).toLocaleDateString()} ({h.status === 'COMPLETED' ? 'back safe' : 'cancelled'})</Body>
+            <Body key={h.id} muted>• {h.destination} — {new Date(h.startedAt).toLocaleDateString()} ({h.status === 'COMPLETED' ? t.home.backSafe : t.home.cancelled})</Body>
           ))}
         </Card>
       )}
 
-      <Body muted>HIKE SAFE does not call 112 and cannot guarantee that alerts are delivered. In an emergency, call 112 yourself.</Body>
-      <Button title="Sign out" variant="secondary" onPress={async () => { await api.signOut(); router.replace('/sign-in'); }} />
+      <Body muted>{t.common.no112}</Body>
+      <LanguagePicker />
+      <Button title={t.home.signOut} variant="secondary" onPress={async () => { await api.signOut(); router.replace('/welcome'); }} />
 
       {/* Observer only (turned on in Pilot mode). Pilot logs are kept. */}
       {api === mockApi && pilot.showDemoPanel && (
         <Card>
-          <Body>Demo / pilot: clear all demo data (sign-in, contacts, hikes) for the next participant. Pilot logs are kept.</Body>
-          <Button title="Reset demo" variant="secondary" onPress={() => { mockControls.reset(); router.replace('/sign-in'); }} />
+          <Body>{t.home.resetText}</Body>
+          <Button title={t.home.reset} variant="secondary" onPress={() => { mockControls.reset(); router.replace('/welcome'); }} />
         </Card>
       )}
     </Screen>

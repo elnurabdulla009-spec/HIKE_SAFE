@@ -8,6 +8,7 @@ export const SCENARIOS: { key: MockScenario; label: string }[] = [
   { key: 'OVERDUE', label: 'Overdue' },
   { key: 'OFFLINE', label: 'Offline' },
   { key: 'LOW_BATTERY', label: 'Low battery' },
+  { key: 'OFF_ROUTE', label: 'Off route' },
 ];
 
 /** Changes the demo scenario and records it in the pilot log. */

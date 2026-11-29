@@ -1,4 +1,5 @@
 import { distanceToRouteM, haversineM } from './geo.ts';
+import { projectOnRoute, routeLengthM } from './route.ts';
 import type {
   GpsState,
   LocationSample,
@@ -6,7 +7,10 @@ import type {
   RiskEvaluation,
   RiskInput,
   RiskLevel,
+  Hike,
+  RiskContribution,
   RiskReason,
+  RouteProgress,
 } from './types.ts';
 
 const MIN = 60_000;
@@ -28,7 +32,18 @@ export const THRESHOLDS = {
   stationaryMinMs: 10 * MIN,
   longStationaryMs: 60 * MIN,
   veryLongStationaryMs: 120 * MIN,
+  /** Fallback only (no route or no fresh GPS): "return is close" this long before the planned time. */
   returnApproachingMs: 30 * MIN,
+  /** Direction and pace are measured over this much recent movement. */
+  progressWindowMs: 20 * MIN,
+  /** Less progress along the route than this in the window = direction unknown. */
+  directionMinMoveM: 40,
+  /** Mountain walking pace when none can be measured (3 km/h), and the range a measured pace is clamped to. */
+  defaultPaceMPerMin: 50,
+  minPaceMPerMin: 25,
+  maxPaceMPerMin: 100,
+  /** A projected lateness this small is noise, not a signal. */
+  projectedLateMarginMin: 5,
   /** Overdue this long → escalate even if the score is not HIGH yet. */
   overdueEscalateMs: 30 * MIN,
   /** Grace period after start before a missing fix counts as a risk signal. */
@@ -45,7 +60,8 @@ export function levelFor(score: number): RiskLevel {
   return 'LOW';
 }
 
-function usableSamples(samples: LocationSample[], now: number): LocationSample[] {
+/** Fixes the engine trusts: not from the future, and accurate enough. Oldest first. */
+export function usableSamples(samples: LocationSample[], now: number): LocationSample[] {
   return samples
     .filter((s) => s.timestamp <= now && (s.accuracy === null || s.accuracy <= THRESHOLDS.maxAccuracyM))
     .sort((a, b) => a.timestamp - b.timestamp);
@@ -84,6 +100,60 @@ export function movementFor(
   return { movement: 'STATIONARY', stationaryMs };
 }
 
+/**
+ * Where the hiker is on the planned (out-and-back) route and when they can be back at the trailhead.
+ * Direction comes from movement along the route in the last 20 minutes: going OUT means the goal is
+ * still ahead (remaining = to the goal and back), BACK means walking home (remaining = back to the start),
+ * e.g. after reaching the goal or after giving up halfway. When movement does not tell (standing still),
+ * the plan does: the hiker is going to the goal until they have been near it, then coming back.
+ * RULE 01: without a fresh fix there is no position, so no progress either.
+ */
+export function routeProgressFor(
+  usable: LocationSample[],
+  gps: GpsState,
+  movement: Movement,
+  hike: Pick<Hike, 'route' | 'plannedReturnAt'>,
+  now: number,
+): RouteProgress | null {
+  const latest = usable.at(-1);
+  if (gps !== 'FRESH' || !latest || hike.route.length < 2) return null;
+  const here = projectOnRoute(latest, hike.route)!;
+  const lengthM = routeLengthM(hike.route);
+
+  let measured: RouteProgress['direction'] | null = null;
+  let pace: number = THRESHOLDS.defaultPaceMPerMin;
+  let paceMeasured = false;
+  const earlier = usable.find((s) => s !== latest && latest.timestamp - s.timestamp <= THRESHOLDS.progressWindowMs);
+  if (earlier && movement === 'MOVING') {
+    const then = projectOnRoute(earlier, hike.route)!;
+    const moved = here.alongM - then.alongM;
+    const minutes = (latest.timestamp - earlier.timestamp) / MIN;
+    if (Math.abs(moved) >= THRESHOLDS.directionMinMoveM) measured = moved > 0 ? 'OUT' : 'BACK';
+    if (minutes >= 5 && Math.abs(moved) / minutes >= THRESHOLDS.minPaceMPerMin) {
+      pace = Math.min(THRESHOLDS.maxPaceMPerMin, Math.abs(moved) / minutes);
+      paceMeasured = true;
+    }
+  }
+  // From the plan: been near the goal (any fix in this history) → coming back; otherwise still going there.
+  const reachedGoal = usable.some((s) => projectOnRoute(s, hike.route)!.alongM >= lengthM - 100);
+  // At the goal there is only one way left: back.
+  const direction: RouteProgress['direction'] = here.alongM >= lengthM - 50 ? 'BACK' : measured ?? (reachedGoal ? 'BACK' : 'OUT');
+
+  const remainingM = here.offM + (direction === 'OUT' ? lengthM - here.alongM + lengthM : here.alongM);
+  const etaAt = now + (remainingM / pace) * MIN;
+  return {
+    lengthM: Math.round(lengthM),
+    alongM: Math.round(here.alongM),
+    direction,
+    directionMeasured: measured !== null,
+    remainingM: Math.round(remainingM),
+    paceMPerMin: Math.round(pace),
+    paceMeasured,
+    etaAt,
+    projectedLateMin: Math.round((etaAt - hike.plannedReturnAt) / MIN),
+  };
+}
+
 export function evaluateRisk(input: RiskInput): RiskEvaluation {
   const { now, hike, batteryLevel, sosActive } = input;
   const usable = usableSamples(input.samples, now);
@@ -94,6 +164,8 @@ export function evaluateRisk(input: RiskInput): RiskEvaluation {
   const latest = usable.at(-1);
   const routeDistanceM = gps === 'FRESH' && latest ? distanceToRouteM(latest, hike.route) : null;
 
+  const routeProgress = routeProgressFor(usable, gps, movement, hike, now);
+
   const base = {
     evaluatedAt: now,
     gps,
@@ -101,58 +173,64 @@ export function evaluateRisk(input: RiskInput): RiskEvaluation {
     stationaryMinutes: stationaryMs === null ? null : Math.round(stationaryMs / MIN),
     minutesToReturn,
     routeDistanceM: routeDistanceM === null ? null : Math.round(routeDistanceM),
+    routeProgress,
   };
 
   // RULE 03 — "Resolved means resolved." Only an ACTIVE hike can raise risk.
   if (hike.status !== 'ACTIVE') {
-    return { ...base, reasons: [], score: 0, level: 'LOW', shouldEscalate: false };
+    return { ...base, reasons: [], contributions: [], score: 0, level: 'LOW', shouldEscalate: false };
   }
 
   const reasons: RiskReason[] = [];
+  const contributions: RiskContribution[] = [];
   let score = 0;
+  const add = (reason: RiskReason, points: number) => {
+    reasons.push(reason);
+    contributions.push({ reason, points });
+    score += points;
+  };
 
   const overdueMs = now - hike.plannedReturnAt;
   if (overdueMs > 0) {
-    reasons.push('RETURN_OVERDUE');
-    score += 30 + Math.min(40, Math.floor(overdueMs / MIN / 2));
+    add('RETURN_OVERDUE', 30 + Math.min(40, Math.floor(overdueMs / MIN / 2)));
+  } else if (routeProgress) {
+    // Not late yet: will the hiker make it back in time from where they are, at their pace?
+    if (routeProgress.projectedLateMin > THRESHOLDS.projectedLateMarginMin) {
+      add('LATE_PROJECTED', 10 + Math.min(30, Math.floor(routeProgress.projectedLateMin / 3)));
+    }
   } else if (-overdueMs <= THRESHOLDS.returnApproachingMs) {
-    reasons.push('RETURN_APPROACHING');
-    score += 10;
+    // No route or no fresh fix: only the clock is known.
+    add('RETURN_APPROACHING', 10);
   }
 
   if (movement === 'STATIONARY' && stationaryMs !== null) {
     if (stationaryMs >= THRESHOLDS.veryLongStationaryMs) {
-      reasons.push('LONG_STATIONARY');
-      score += 35;
+      add('LONG_STATIONARY', 35);
     } else if (stationaryMs >= THRESHOLDS.longStationaryMs) {
-      reasons.push('LONG_STATIONARY');
-      score += 20;
+      add('LONG_STATIONARY', 20);
     }
   }
 
   // Missing GPS is uncertainty — a signal of its own, never converted into "stationary".
   if (gps !== 'FRESH' && now - hike.startedAt > THRESHOLDS.gpsGraceMs) {
-    reasons.push('GPS_UNKNOWN');
-    score += 15;
+    add('GPS_UNKNOWN', 15);
   }
 
   if (routeDistanceM !== null) {
     if (routeDistanceM > THRESHOLDS.severeDeviationM) {
-      reasons.push('SEVERE_DEVIATION');
-      score += 30;
+      add('SEVERE_DEVIATION', 30);
     } else if (routeDistanceM > THRESHOLDS.routeDeviationM) {
-      reasons.push('ROUTE_DEVIATION');
-      score += 15;
+      add('ROUTE_DEVIATION', 15);
     }
   }
 
   if (batteryLevel !== null && batteryLevel < THRESHOLDS.lowBattery) {
-    reasons.push('LOW_BATTERY');
-    score += 10;
+    add('LOW_BATTERY', 10);
   }
 
   if (sosActive) {
-    reasons.push('MANUAL_SOS');
+    // SOS fills whatever is left up to 100.
+    add('MANUAL_SOS', Math.max(0, 100 - score));
     score = 100;
   }
 
@@ -161,5 +239,5 @@ export function evaluateRisk(input: RiskInput): RiskEvaluation {
   const shouldEscalate =
     sosActive || level === 'HIGH' || level === 'CRITICAL' || overdueMs >= THRESHOLDS.overdueEscalateMs;
 
-  return { ...base, reasons, score, level, shouldEscalate };
+  return { ...base, reasons, contributions, score, level, shouldEscalate };
 }

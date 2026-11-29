@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildContactAlert, DELIVERY_TEXT, previewNotice, type ContactAlertInput } from './contactMessage.ts';
+import { buildBackSafeMessage, buildContactAlert, DELIVERY_TEXT, previewNotice, type ContactAlertInput } from './contactMessage.ts';
 import type { DeliveryState } from './types.ts';
 
 const T0 = Date.UTC(2026, 11, 6, 10, 0);
@@ -19,7 +19,28 @@ const base = (over: Partial<ContactAlertInput['evaluation']> = {}, lastFixAt: nu
 
 const CLAIMS_STOPPED = /not moved|not moving|stopped|stationary|standing still/i;
 
+describe('back safe message', () => {
+  it('says the hike is finished and the alert closed', () => {
+    const text = buildBackSafeMessage({ hikerName: 'Elnur', destination: 'Big Almaty Lake', resolvedAt: T0 + 300 * 60_000, formatTime: fmt });
+    assert.equal(text, 'HIKE SAFE: Elnur marked the hike to Big Almaty Lake as finished at @300 ("I\'m back safe"). The alert is closed.');
+  });
+});
+
 describe('contact alert message', () => {
+  it('adds a map link to the last saved position, labelled with its time', () => {
+    const lost = buildContactAlert({
+      ...base({ gps: 'STALE', movement: 'UNKNOWN', minutesToReturn: 45, reasons: ['RETURN_OVERDUE', 'GPS_UNKNOWN'] }),
+      lastFixPosition: { lat: 43.05061, lng: 76.98502 },
+    });
+    assert.match(lost, /Last saved position \(@200\): https:\/\/www\.openstreetmap\.org\/\?mlat=43\.05061&mlon=76\.98502/);
+    assert.doesNotMatch(lost, CLAIMS_STOPPED);
+    assert.doesNotMatch(lost, /current (location|position)/i);
+    // No position or no fix time → no link.
+    assert.doesNotMatch(buildContactAlert(base()), /openstreetmap/);
+    assert.doesNotMatch(buildContactAlert({ ...base({}, null), lastFixPosition: { lat: 43, lng: 77 } }), /openstreetmap/);
+  });
+
+
   it('overdue + GPS lost: says late and location UNKNOWN since the last fix (RULE 01)', () => {
     const text = buildContactAlert(base({ gps: 'STALE', movement: 'UNKNOWN', minutesToReturn: 45, reasons: ['RETURN_OVERDUE', 'GPS_UNKNOWN'] }));
     assert.match(text, /^HIKE SAFE alert for Aigerim:/);

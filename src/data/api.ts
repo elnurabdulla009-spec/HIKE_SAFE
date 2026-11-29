@@ -7,7 +7,7 @@
 // Changing this file changes the agreement: discuss it with your teammate first,
 // and change it in a Pull Request that both of you review.
 // ─────────────────────────────────────────────────────────────────────────────
-import type { Hike, Incident, LatLng, RiskEvaluation } from '../domain/types.ts';
+import type { Hike, Incident, LatLng, LocationSample, RiskEvaluation } from '../domain/types.ts';
 
 export interface Session {
   userId: string;
@@ -22,6 +22,11 @@ export interface TrustedContact {
   phone: string | null;
   /** True once the contact has started the HIKE SAFE Telegram bot. */
   telegramConnected: boolean;
+  /**
+   * Personal link the contact opens to connect Telegram (t.me/<bot>?start=<secret code>).
+   * null when no bot is configured (e.g. the demo). Only the server can mark a contact as connected.
+   */
+  telegramLink: string | null;
 }
 
 export interface NewContact {
@@ -49,7 +54,15 @@ export interface LiveStatus {
   queuedEvents: number;
   /** Epoch ms of the last usable GPS fix, or null. */
   lastFixAt: number | null;
+  /**
+   * Recent usable GPS fixes for the map, oldest first (at most TRACK_LIMIT). Empty if none.
+   * The last one is the latest KNOWN position: if evaluation.gps is not FRESH, show it as
+   * "last known", never as "here now" (rule 01).
+   */
+  track: LocationSample[];
 }
+
+export const TRACK_LIMIT = 200;
 
 /** Errors the UI should show to the user. Anything else = unexpected bug. */
 export type ApiErrorCode =

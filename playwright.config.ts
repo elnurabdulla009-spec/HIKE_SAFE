@@ -14,6 +14,9 @@ export default defineConfig({
     baseURL: live ?? 'http://localhost:4173/HIKE_SAFE/',
     // A phone-sized window, like the app on the projector.
     ...devices['Pixel 7'],
+    // Clock times on screenshots as in Almaty, whatever machine runs the tests.
+    timezoneId: 'Asia/Almaty',
+    locale: 'en-US',
     trace: 'retain-on-failure',
   },
   webServer: live ? undefined : {

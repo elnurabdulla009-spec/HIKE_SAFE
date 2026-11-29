@@ -3,7 +3,8 @@
 //
 // RULE 01: if GPS is not fresh, the location is UNKNOWN. Never say "stopped" / "not moving".
 // RULE 04: a preview is not a delivery. Only CONTACT_NOTIFIED may say "notified".
-import type { DeliveryState, RiskEvaluation } from './types.ts';
+import { osmLink } from './route.ts';
+import type { DeliveryState, LatLng, RiskEvaluation } from './types.ts';
 
 export interface ContactAlertInput {
   hikerName: string;
@@ -13,6 +14,8 @@ export interface ContactAlertInput {
   evaluation: Pick<RiskEvaluation, 'gps' | 'movement' | 'stationaryMinutes' | 'minutesToReturn' | 'reasons'>;
   /** Epoch ms of the last usable GPS fix, or null. */
   lastFixAt: number | null;
+  /** Where that last usable fix was. Optional: without it the message has no map link. */
+  lastFixPosition?: LatLng | null;
   /** Formats a clock time; injectable so tests do not depend on the time zone. */
   formatTime?: (ms: number) => string;
 }
@@ -55,6 +58,11 @@ export function buildContactAlert(i: ContactAlertInput): string {
     parts.push(`GPS is working. Last fix at ${i.lastFixAt !== null ? t(i.lastFixAt) : 'unknown time'}; ${name} was moving.`);
   }
 
+  // A labelled, timestamped position helps whoever searches; it is never called "current".
+  if (i.lastFixPosition && i.lastFixAt !== null) {
+    parts.push(`Last saved position (${t(i.lastFixAt)}): ${osmLink(i.lastFixPosition)}`);
+  }
+
   if (ev.reasons.includes('LOW_BATTERY')) parts.push(`${name}'s phone battery is low.`);
 
   parts.push(
@@ -62,6 +70,12 @@ export function buildContactAlert(i: ContactAlertInput): string {
     `3) call 112 if you believe ${name} is in danger. HIKE SAFE does not call 112.`,
   );
   return parts.join(' ');
+}
+
+/** Follow-up for contacts who got an alert, once the hiker taps "I'm back safe" (RULE 03: closed stays closed). */
+export function buildBackSafeMessage(i: { hikerName: string; destination: string; resolvedAt: number; formatTime?: (ms: number) => string }): string {
+  const t = i.formatTime ?? clockTime;
+  return `HIKE SAFE: ${i.hikerName} marked the hike to ${i.destination} as finished at ${t(i.resolvedAt)} ("I'm back safe"). The alert is closed.`;
 }
 
 /** RULE 04 — "Queued" and "Sent" are not "notified". Shared by the live screen and the preview. */
