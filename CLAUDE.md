@@ -72,5 +72,23 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
   Against the live site: `E2E_BASE_URL=https://elnurabdulla009-spec.github.io/HIKE_SAFE/ npm run test:e2e`.
 - Deploy: `npm run export:web` (ignores `.env`, so no Supabase URL/key in the public build; adds `404.html` + `.nojekyll`),
   then publish `dist/` to `gh-pages`.
+- Route map (branch `frontend/route-map`): plan screen map with 7 real OSM trails + "Draw my own"; live screen map
+  (route, track, position; grey "Last known" dot when GPS is lost); contact message links the last saved position.
+  `LiveStatus.track` was added to `api.ts` (additive; mock + real implement it). See README "Route map".
+  Map = MapLibre GL + OpenFreeMap vector style + hillshade from AWS terrain tiles (no API keys); credits behind an "i".
+- SOS is hold-to-activate (3 s, `src/components/HoldButton.tsx`), then the existing confirmation (rule 5).
+- Risk engine: `RiskEvaluation.contributions` (points per reason) and `routeProgress` (position on the route,
+  direction, pace, arrival estimate → `LATE_PROJECTED`). README "Risk engine: route progress".
+- Demo controls live ONLY in `app/simulator.tsx` (header button, mock + demo panel on): pinned result on top, tap choices
+  (no sliders), each with its effect/threshold. World model `src/domain/simulation.ts` (`adjustSim` keeps it possible);
+  `mockControls.setScenario` presets stay for Pilot mode/tests. No demo chips on the live screen.
+- Stability: MapLibre is vendored in `public/vendor/maplibre-gl-4.7.1` (CDN = fallback); `npm run check:native` bundles iOS +
+  Android; the web build is installable (manifest + icons, tags injected by `scripts/export-web.mjs`).
+- Welcome screen (`app/welcome.tsx`) before sign-in. Texts in EN/RU/KK: `src/i18n/strings.ts` (`useI18n()`); add every new
+  UI text there in all three languages (the type forces it). Pilot mode stays English (observer tool).
+- Plan screen: elevation profile + Open-Meteo weather (`src/domain/elevation.ts`, `weather.ts`, `src/data/openMeteo.ts`).
+- Telegram alerts (stage 5, code ready, NOT deployed yet): migration `20261128000000_telegram_alerts.sql`, server code
+  in `src/server/` (synced into `supabase/functions/_shared` by `npm run sync:functions`), Edge Functions
+  `telegram-webhook` + `notify-contacts`. Setup steps: README "Telegram alerts". Mock: `mockControls.connectTelegram()`.
 - Next: run the pilot, analyse the CSV; switch to `EXPO_PUBLIC_API=real` (needs custom SMTP for the 6-digit code);
   background GPS → SQLite → offline sync queue; a GitHub Actions deploy instead of a manual `gh-pages` push.

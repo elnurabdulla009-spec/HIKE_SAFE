@@ -14,7 +14,7 @@ HIKE SAFE is a mobile app for hikers in the Almaty mountains. Before a hike, the
 | 2 | Sign-in, trusted contacts, hike plan form (backend: `realApi` ✅, screens ⏳) | ⏳ in progress |
 | 3 | Real background GPS → local SQLite → offline sync queue | |
 | 4 | Live risk screen, manual SOS, finish hike | |
-| 5 | Server: overdue check every minute + Telegram/SMS alert to contact | |
+| 5 | Server: overdue check every minute + Telegram alert to contact | ✅ code + tests, ⏳ deploy (see "Telegram alerts") |
 | 6 | Real-device field tests (battery, GPS gaps), store builds | |
 
 ## Safety rules
@@ -49,7 +49,16 @@ The server exists for one reason: **if the phone is dead or offline, it cannot s
 ```
 app/                     screens (expo-router)
 src/domain/              safety logic: pure TypeScript, no React, fully tested
-  types.ts  geo.ts  risk.ts  incident.ts  risk.test.ts
+  risk.ts                  risk engine (+ route progress / projected lateness)
+  route.ts elevation.ts    route geometry, Naismith estimate, elevation profile
+  weather.ts               forecast → warnings for the hours of a hike
+  simulation.ts            demo world → GPS history (mock backend + Simulator only)
+  riskSeries.ts            risk over time (charts)
+src/data/trails.ts       7 real Almaty hiking trails from OpenStreetMap (+ elevations, RU/KK names)
+src/data/openMeteo.ts    free forecast + elevation API (no key)
+src/i18n/                English / Russian / Kazakh texts (`useI18n()`)
+src/server/              Telegram webhook + notify job (copied into supabase/functions/_shared)
+src/components/map/      route map: one MapLibre page, iframe on web, WebView on iOS/Android
 src/lib/supabase.ts      backend client
 supabase/migrations/     database schema, RLS policies, triggers, overdue function
 supabase/tests/          database security tests (run on plain Postgres)
@@ -118,6 +127,7 @@ The database rules can be tested on any local PostgreSQL 15+ (no Supabase needed
 createdb hikesafe_test
 psql -d hikesafe_test -f supabase/tests/auth_stub.sql \
      -f supabase/migrations/20261108000000_init.sql \
+     -f supabase/migrations/20261128000000_telegram_alerts.sql \
      -f supabase/tests/rls_test.sql
 ```
 
@@ -128,6 +138,117 @@ The tests check these cases:
 - the phone cannot fake a server incident or claim the contact was notified;
 - GPS history is append-only;
 - the overdue check fires exactly once.
+
+## Route map
+
+The plan screen shows our own calm map style (MapLibre GL + OpenFreeMap vector tiles + hillshade from open elevation
+tiles, no API keys; credits behind an "i"). The hiker picks one of 7 real Almaty trails
+(chips or tap on the line) or draws an own route by tapping points. The route is saved with the hike, so the risk
+engine can detect `ROUTE_DEVIATION` / `SEVERE_DEVIATION` (before, every hike had an empty route and deviation could
+never fire). The live screen shows the route, the GPS track and the position; when GPS is lost the dot turns grey and
+says "Last known HH:MM" (rule 01). The contact message links to the last saved position on openstreetmap.org.
+
+- Trails: `src/data/trails.ts` (OSM relation ids inside; © OpenStreetMap contributors, ODbL). Ascent and highest
+  point are estimates from a 90 m elevation model; the suggested time uses Naismith's rule.
+- The map needs internet for tiles. Without it the app keeps working and the map says so.
+- The map is one HTML page (`mapPage.ts`): `MapFrame.web.tsx` puts it in an iframe, `MapFrame.tsx` in a
+  `react-native-webview` (works in Expo Go). Test the map on the web and you test the phone logic too.
+
+## Risk engine: route progress and projected lateness
+
+With a planned route and a fresh GPS fix, the engine projects the fix onto the route and knows how far the hiker is
+from the trailhead, whether they are going to the goal or coming back (from the last 20 min of movement; when
+standing still, from the plan: not at the goal yet → still going there), and their pace (measured, else 3 km/h).
+That gives the remaining way home (to the goal and back, or straight back, plus the way back onto the route) and an
+arrival estimate. If the estimate is more than 5 min after the planned return, `LATE_PROJECTED` adds
+10 + 1 per 3 min (max 40). Without a route or fresh GPS, the old clock-only `RETURN_APPROACHING` (+10 in the last
+30 min) is used. `RiskEvaluation.routeProgress` carries the numbers; the live screen shows them on a timeline
+(start · now · estimated arrival · planned return). Every reason's points are in `RiskEvaluation.contributions`.
+
+## Simulator (demo only)
+
+All demo controls are on one screen, `app/simulator.tsx`, opened with the "Simulator" button in the header (mock backend,
+and only when the demo panel is on in Pilot mode, so pilot participants never see it). It changes the demo world,
+not the app. The result (score, level, alert, signals with their points) is pinned on top; below, every setting is a
+few tap targets with its current effect and threshold: time on the trail (quick jumps + ±15 min), where the phone is
+(tap the map; going to the goal / on the way back), standing still, GPS lost, battery, network.
+`adjustSim()` keeps the world possible: e.g. "standing still 2 h" on a fresh hike moves the clock forward (and says so).
+`src/domain/simulation.ts` turns the world into a GPS history and the REAL engine scores it.
+Quick presets (`mockControls.setScenario`) remain for Pilot mode and tests.
+
+## Plan screen extras
+
+- Elevation profile of the picked trail (stored) or of a drawn route (fetched from Open-Meteo, also used for the time estimate).
+- Weather for the hours of the hike at the route's highest point (Open-Meteo): temperatures, wind, rain chance,
+  thunderstorms, and a warning when the planned return is after sunset.
+- English / Russian / Kazakh (`src/i18n`): picked on the welcome or home screen, remembered on the device.
+
+## Stability and phones
+
+- The map library (MapLibre 4.7.1, BSD licence) is served from our own site (`public/vendor/`), the CDN is only a
+  fallback, so the demo does not depend on unpkg. Map tiles still need internet; without them the app keeps working.
+- `npm run check:native` builds the iOS and Android bundles (no device needed) to catch phone-only errors before a merge.
+- The web demo is installable: on an iPhone open it in Safari → Share → "Add to Home Screen" (Android Chrome: "Install
+  app"). It opens full screen with the HIKE SAFE icon (`public/manifest.webmanifest`, `public/icons/`).
+- The native app runs in Expo Go (`npx expo start`, scan the QR code). Background GPS needs a development build.
+
+## Telegram alerts for trusted contacts
+
+How it works:
+
+1. Every trusted contact has a secret link `t.me/<bot>?start=<code>`. In **Contacts** the hiker taps
+   *Send link to …* and sends it (WhatsApp, SMS, Telegram). The contact opens it and taps **Start**.
+2. Edge Function `telegram-webhook` receives `/start <code>` and stores the contact's chat id.
+   A database trigger makes this link server-only: the phone can never attach a chat to a contact.
+3. Every minute pg_cron calls Edge Function `notify-contacts`. For every OPEN incident (overdue found by the
+   server, or SOS / high risk from the phone) it sends the alert once to each connected contact, plus a map pin
+   of the last saved position. Only after Telegram confirms does it set `incidents.contact_notified_at`,
+   and only then the app shows "Contact notified." (rule 4). Failed sends are retried up to 5 times.
+4. After "I'm back safe" the contacts who got the alert receive a short "back safe" message.
+
+The message text and the risk evaluation are the SAME code as in the app (`src/domain`), run on the server's
+GPS points: if the phone died, the contact reads "location unknown since 16:40", never "not moving".
+Server code: `src/server/` (unit-tested with `npm test`). `npm run sync:functions` copies `src/domain` and
+`src/server` into `supabase/functions/_shared/` (a test fails if the copies are out of date).
+
+Setup (once, by whoever owns the Supabase project). Never paste the bot token or secrets into chats or Git.
+
+1. In Telegram open **@BotFather** → `/newbot` → name `HIKE SAFE alerts`, username e.g. `HikeSafeAlertsBot`.
+   Keep the token in a password manager.
+2. Supabase **SQL Editor**: run `supabase/migrations/20261128000000_telegram_alerts.sql`.
+   **Database → Extensions**: enable `pg_net` (pg_cron is already on).
+3. Generate two random secrets (`openssl rand -hex 32`, twice): `NOTIFY_SECRET` and `TELEGRAM_WEBHOOK_SECRET`.
+4. With the [Supabase CLI](https://supabase.com/docs/guides/cli): `supabase login`, `supabase link --project-ref <ref>`, then
+   ```bash
+   supabase secrets set TELEGRAM_BOT_TOKEN=<token> NOTIFY_SECRET=<secret1> TELEGRAM_WEBHOOK_SECRET=<secret2>
+   npm run sync:functions
+   supabase functions deploy telegram-webhook --no-verify-jwt
+   supabase functions deploy notify-contacts --no-verify-jwt
+   ```
+   (`--no-verify-jwt`: Telegram and pg_cron cannot send a Supabase JWT; each function checks its own secret.)
+5. Point the bot at the webhook (in your own terminal):
+   ```bash
+   curl https://api.telegram.org/bot<token>/setWebhook \
+     -d url=https://<ref>.supabase.co/functions/v1/telegram-webhook \
+     -d secret_token=<secret2> -d 'allowed_updates=["message"]'
+   ```
+6. Schedule the job (SQL Editor; the secret is kept in Vault, not in the cron command):
+   ```sql
+   select vault.create_secret('https://<ref>.supabase.co', 'project_url');
+   select vault.create_secret('<secret1>', 'notify_secret');
+   select cron.schedule('notify-contacts', '* * * * *', $$
+     select net.http_post(
+       url := (select decrypted_secret from vault.decrypted_secrets where name = 'project_url') || '/functions/v1/notify-contacts',
+       headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization',
+         'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'notify_secret')),
+       body := '{}'::jsonb)
+   $$);
+   ```
+7. In `.env` add `EXPO_PUBLIC_TELEGRAM_BOT=<bot username>` (public, not a secret) and restart the app.
+
+Check: add a contact, send yourself the link, tap Start (the bot greets you), start a hike, hold SOS and confirm.
+Within a minute the alert arrives in Telegram and the app shows "Contact notified.".
+In the web demo (mock backend, no bot) the Contacts screen has a *Demo: … tapped Start* button instead.
 
 ## Limitations
 

@@ -1,12 +1,47 @@
 import { Redirect } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Linking, Share, Text, View } from 'react-native';
 import { api, ApiError, type TrustedContact } from '../src/data/index.ts';
-import { Body, Button, Card, ErrorText, Field, Screen, Title } from '../src/components/ui.tsx';
+import { mockApi, mockControls } from '../src/data/mockApi.ts';
+import { Body, Button, Card, ErrorText, Field, Screen, Title, colors } from '../src/components/ui.tsx';
 import { useSignedIn } from '../src/components/useSignedIn.ts';
+import { apiErrorText, useI18n, type Strings } from '../src/i18n/index.ts';
+
+/** The invitation the hiker sends to the contact (WhatsApp, SMS, Telegram… whatever they use). */
+async function sendTelegramLink(c: TrustedContact, t: Strings) {
+  if (!c.telegramLink) return;
+  const message = t.contacts.tgInvite(c.name, c.telegramLink);
+  try {
+    await Share.share({ message });
+  } catch {
+    // No share sheet (e.g. a desktop browser): open Telegram's own share page instead.
+    Linking.openURL(`https://t.me/share/url?url=${encodeURIComponent(c.telegramLink)}&text=${encodeURIComponent(message)}`).catch(() => {});
+  }
+}
+
+function TelegramStatus({ contact: c, onChange }: { contact: TrustedContact; onChange: () => void }) {
+  const { t } = useI18n();
+  if (c.telegramConnected) {
+    return <Text style={{ color: colors.green, fontWeight: '700', fontSize: 15 }}>{t.contacts.tgConnected(c.name)}</Text>;
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      <Body muted>{t.contacts.tgWaiting(c.name)}</Body>
+      {c.telegramLink ? (
+        <Button title={t.contacts.tgSend(c.name)} variant="secondary" onPress={() => sendTelegramLink(c, t)} />
+      ) : api === mockApi ? (
+        <Button title={t.contacts.tgDemo(c.name)} variant="secondary"
+          onPress={() => { mockControls.connectTelegram(c.id); onChange(); }} />
+      ) : (
+        <Body muted>{t.contacts.tgNoBot}</Body>
+      )}
+    </View>
+  );
+}
 
 export default function Contacts() {
   const signedIn = useSignedIn();
+  const { t } = useI18n();
   const [contacts, setContacts] = useState<TrustedContact[]>([]);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('+7');
@@ -25,33 +60,34 @@ export default function Contacts() {
       setPhone('+7');
       await reload();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not save the contact.');
+      setError(e instanceof ApiError ? apiErrorText(t, e) : t.contacts.saveError);
     } finally {
       setBusy(false);
     }
   }
 
   if (signedIn === false) return <Redirect href="/sign-in" />;
-  if (signedIn === null) return <Screen><Body muted>Loading…</Body></Screen>;
+  if (signedIn === null) return <Screen><Body muted>{t.common.loading}</Body></Screen>;
 
   return (
     <Screen>
-      <Title>Trusted contact</Title>
-      <Body muted>The person who is alerted if you are late or in trouble. Choose someone who can act: call you, call others, call 112.</Body>
+      <Title>{t.contacts.title}</Title>
+      <Body muted>{t.contacts.intro}</Body>
 
       {contacts.map((c) => (
         <Card key={c.id} tone="ok">
           <Body>{c.name}</Body>
           <Body muted>{c.phone}</Body>
-          <Button title="Remove" variant="secondary" onPress={async () => { await api.removeContact(c.id); reload(); }} />
+          <TelegramStatus contact={c} onChange={reload} />
+          <Button title={t.contacts.remove} variant="secondary" onPress={async () => { await api.removeContact(c.id); reload(); }} />
         </Card>
       ))}
 
       <View style={{ gap: 12 }}>
-        <Field label="Name" value={name} onChangeText={setName} placeholder="e.g. Aigerim (sister)" />
-        <Field label="Phone" value={phone} onChangeText={setPhone} placeholder="+77011234567" keyboardType="phone-pad" />
+        <Field label={t.contacts.name} value={name} onChangeText={setName} placeholder={t.contacts.namePlaceholder} />
+        <Field label={t.contacts.phone} value={phone} onChangeText={setPhone} placeholder="+77011234567" keyboardType="phone-pad" />
         <ErrorText message={error} />
-        <Button title="Save contact" busy={busy} onPress={add} />
+        <Button title={t.contacts.save} busy={busy} onPress={add} />
       </View>
     </Screen>
   );

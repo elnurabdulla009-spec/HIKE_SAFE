@@ -1,24 +1,43 @@
 import { router, Stack, usePathname } from 'expo-router';
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { colors } from '../src/components/ui.tsx';
+import { PilotEntrance } from '../src/components/PilotEntrance.tsx';
+import { api } from '../src/data/index.ts';
+import { mockApi } from '../src/data/mockApi.ts';
 import { logPilot } from '../src/pilot/pilotLog.ts';
+import { usePilot } from '../src/pilot/usePilot.ts';
+import { useI18n } from '../src/i18n/index.ts';
+
+/** Demo only: the single way into the Simulator. Hidden from pilot participants (demo panel off). */
+function SimulatorButton() {
+  const pathname = usePathname();
+  const pilot = usePilot();
+  const { t } = useI18n();
+  if (api !== mockApi || !pilot.showDemoPanel) return null;
+  if (['/simulator', '/pilot', '/sign-in', '/welcome'].includes(pathname)) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t.sim.title}
+      onPress={() => router.push('/simulator')}
+      style={({ pressed }) => ({
+        marginRight: 12, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1.5,
+        borderColor: 'rgba(245,240,230,0.5)', opacity: pressed ? 0.7 : 1, flexDirection: 'row', alignItems: 'center', gap: 7,
+      })}
+    >
+      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: '#7fd1a0' }} />
+      <Text style={{ color: colors.cream, fontWeight: '700', fontSize: 13 }}>{t.sim.title}</Text>
+    </Pressable>
+  );
+}
 
 /** Hidden observer entrance: tap the "HIKE SAFE" title 3 times within 1.5 s → Pilot mode. */
 function HeaderTitle() {
-  const taps = useRef<number[]>([]);
-  function onPress() {
-    const now = Date.now();
-    taps.current = [...taps.current.filter((t) => now - t < 1500), now];
-    if (taps.current.length >= 3) {
-      taps.current = [];
-      router.push('/pilot');
-    }
-  }
   return (
-    <Pressable onPress={onPress} accessibilityLabel="HIKE SAFE">
+    <PilotEntrance>
       <Text style={{ color: colors.cream, fontWeight: '700', fontSize: 18 }}>HIKE SAFE</Text>
-    </Pressable>
+    </PilotEntrance>
   );
 }
 
@@ -37,6 +56,7 @@ export default function RootLayout() {
         <Stack
           screenOptions={{
             headerTitle: () => <HeaderTitle />,
+            headerRight: () => <SimulatorButton />,
             title: 'HIKE SAFE',
             headerStyle: { backgroundColor: colors.forest },
             headerTintColor: colors.cream,

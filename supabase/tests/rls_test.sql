@@ -80,4 +80,39 @@ do $$ begin
   if not exists (select 1 from public.location_points) then raise exception 'FAIL: GPS history was deleted'; end if;
   raise notice 'PASS: GPS history is append-only';
 end $$;
+-- ── Telegram alerts (migration 20261128000000): the link and the delivery log are server-controlled
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+set request.jwt.claim.role = 'authenticated';
+select pg_temp.expect_fail($$update public.trusted_contacts set telegram_chat_id = 42$$, 'user linking a Telegram chat');
+select pg_temp.expect_fail($$update public.trusted_contacts set telegram_link_code = 'my-own-code'$$, 'user choosing a link code');
+select pg_temp.expect_fail($$insert into public.trusted_contacts (name, phone, telegram_chat_id)
+  values ('Spoof', '+77011234567', 42)$$, 'user inserting an already linked contact');
+select pg_temp.expect_fail($$insert into public.notifications (incident_id, contact_id, kind)
+  select i.id, c.id, 'ALERT' from public.incidents i, public.trusted_contacts c limit 1$$, 'user faking a delivery');
+insert into public.trusted_contacts (name, phone) values ('Bek', '+77011234568');
+reset role;
+do $$ begin
+  if exists (select 1 from public.trusted_contacts where telegram_link_code is null or char_length(telegram_link_code) < 32) then
+    raise exception 'FAIL: every contact needs a long random link code';
+  end if;
+  if (select count(distinct telegram_link_code) from public.trusted_contacts) <> (select count(*) from public.trusted_contacts) then
+    raise exception 'FAIL: link codes must be unique';
+  end if;
+  raise notice 'PASS: contacts get unique random Telegram link codes';
+end $$;
+set request.jwt.claim.role = 'service_role';
+update public.trusted_contacts set telegram_chat_id = 42 where name = 'Ana';
+insert into public.notifications (incident_id, contact_id, kind, attempts, sent_at)
+  select i.id, c.id, 'ALERT', 1, now() from public.incidents i, public.trusted_contacts c where c.name = 'Ana' limit 1;
+-- user B must not see A's notifications
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+set request.jwt.claim.role = 'authenticated';
+do $$ begin
+  if (select count(*) from public.notifications) <> 0 then raise exception 'FAIL: user B can read A''s notifications'; end if;
+  raise notice 'PASS: the server links chats and logs deliveries; other users see nothing';
+end $$;
+reset role;
+
 \echo ALL DATABASE TESTS PASSED

@@ -81,11 +81,22 @@ export function ErrorText({ message }: { message: string | null }) {
   return <Text style={styles.error}>{message}</Text>;
 }
 
-export function Chip({ label, selected, onPress }: { label: string; selected?: boolean; onPress: () => void }) {
+export function Chip({ label, selected, onPress, accessibilityLabel, disabled }: {
+  label: string;
+  selected?: boolean;
+  onPress: () => void;
+  /** When the same label appears in several rows (e.g. "1 h"), say which row. */
+  accessibilityLabel?: string;
+  disabled?: boolean;
+}) {
   return (
     <Pressable
       onPress={onPress}
-      style={[styles.chip, selected && { backgroundColor: colors.forest, borderColor: colors.forest }]}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ selected: !!selected, disabled: !!disabled }}
+      style={[styles.chip, selected && { backgroundColor: colors.forest, borderColor: colors.forest }, disabled && { opacity: 0.4 }]}
     >
       <Text style={{ color: selected ? colors.cream : colors.forest, fontWeight: '600' }}>{label}</Text>
     </Pressable>

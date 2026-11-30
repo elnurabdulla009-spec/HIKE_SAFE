@@ -1,41 +1,25 @@
 import { Redirect, router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { api, ApiError, type LiveStatus } from '../src/data/index.ts';
 import { mockApi, mockControls } from '../src/data/mockApi.ts';
-import { DELIVERY_TEXT, formatDuration } from '../src/domain/contactMessage.ts';
-import type { RiskLevel, RiskReason } from '../src/domain/types.ts';
-import { Body, Button, Card, Chip, ErrorText, Screen, Title, colors } from '../src/components/ui.tsx';
-import { changeScenario, SCENARIOS } from '../src/components/scenarios.ts';
+import { clockTime } from '../src/domain/contactMessage.ts';
+import { Body, Button, Card, ErrorText, Screen, Title, colors } from '../src/components/ui.tsx';
+import { Credits, RouteMap } from '../src/components/map/RouteMap.tsx';
+import { HoldButton } from '../src/components/HoldButton.tsx';
+import { LEVEL_COLOR } from '../src/components/riskText.ts';
+import { apiErrorText, durationText, useI18n } from '../src/i18n/index.ts';
+import { RiskBreakdown, RiskChart } from '../src/components/RiskVisuals.tsx';
+import { HikeTimeline } from '../src/components/HikeTimeline.tsx';
+import { riskOverTime } from '../src/domain/riskSeries.ts';
 import { logPilot } from '../src/pilot/pilotLog.ts';
-import { usePilot } from '../src/pilot/usePilot.ts';
 
-const LEVEL: Record<RiskLevel, { label: string; color: string }> = {
-  LOW: { label: 'Low risk', color: colors.green },
-  MEDIUM: { label: 'Medium risk', color: colors.amber },
-  HIGH: { label: 'High risk', color: colors.orange },
-  CRITICAL: { label: 'Critical risk', color: colors.red },
-};
-
-const REASON: Record<RiskReason, string> = {
-  RETURN_APPROACHING: 'Planned return time is close',
-  RETURN_OVERDUE: 'You are past your planned return time',
-  LONG_STATIONARY: 'No movement for a long time',
-  GPS_UNKNOWN: 'Location unknown — no GPS signal',
-  ROUTE_DEVIATION: 'Away from the planned route',
-  SEVERE_DEVIATION: 'Far away from the planned route',
-  LOW_BATTERY: 'Battery is low',
-  MANUAL_SOS: 'SOS pressed',
-};
-
-// Safety rule 4: a queue is not a rescue. Only CONTACT_NOTIFIED says "notified".
-// The texts live in src/domain/contactMessage.ts (shared with the preview, unit-tested).
-
-const fmtMinutes = formatDuration;
+// Safety rule 4: a queue is not a rescue. Only CONTACT_NOTIFIED says "notified" (t.delivery).
 
 export default function Live() {
-  const pilot = usePilot();
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { t, lang } = useI18n();
+  const fmtMinutes = (min: number) => durationText(t, min);
   const [status, setStatus] = useState<LiveStatus | null>(null);
   const [confirmSos, setConfirmSos] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,23 +43,45 @@ export default function Live() {
     setBusy(true);
     setError(null);
     try { await action(); } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Something went wrong.');
+      setError(e instanceof ApiError ? apiErrorText(t, e) : t.common.genericError);
     } finally { setBusy(false); }
   }
 
+  // Map data. Rule 01: when GPS is not fresh, the dot is the LAST KNOWN position, shown in grey.
+  const map = useMemo(() => {
+    if (!status) return null;
+    const last = status.track.at(-1);
+    const fresh = status.evaluation.gps === 'FRESH';
+    return {
+      track: status.track.map((p) => ({ lat: p.lat, lng: p.lng })),
+      position: last ? { lat: last.lat, lng: last.lng, fresh, label: fresh ? t.live.you : t.live.lastKnown(clockTime(last.timestamp)) } : null,
+      caption: !last ? t.live.noFix : fresh ? null : t.live.gpsLostCaption(clockTime(last.timestamp)),
+    };
+  }, [status, t]);
+
+  // How the risk developed during the hike, from the GPS fixes the app has (same engine, moment by moment).
+  const series = useMemo(() => {
+    if (!status || status.track.length < 2) return [];
+    const from = Math.max(status.hike.startedAt, status.track[0].timestamp);
+    return riskOverTime(
+      { hike: status.hike, samples: status.track, batteryLevel: null, sosActive: status.evaluation.reasons.includes('MANUAL_SOS') },
+      from, status.evaluation.evaluatedAt, 40,
+    );
+  }, [status]);
+
   if (!id || lost) return <Redirect href="/" />;
-  if (!status) return <Screen><Body muted>Loading hike…</Body></Screen>;
+  if (!status) return <Screen><Body muted>{t.common.loading}</Body></Screen>;
 
   const { hike, evaluation: ev, incident, network, queuedEvents } = status;
-  const level = LEVEL[ev.level];
+  const level = { label: t.risk.levels[ev.level], color: LEVEL_COLOR[ev.level] };
 
   // Safety rule 1: unknown is not stationary.
   const where =
-    ev.movement === 'UNKNOWN' ? 'Location unknown'
-      : ev.movement === 'STATIONARY' ? `Not moving for ${fmtMinutes(ev.stationaryMinutes ?? 0)}`
-        : 'Moving';
-  const gps = ev.gps === 'FRESH' ? 'GPS signal OK' : ev.gps === 'STALE' ? 'GPS signal lost' : 'No GPS fix yet';
-  const back = ev.minutesToReturn > 0 ? `${fmtMinutes(ev.minutesToReturn)} late` : `${fmtMinutes(ev.minutesToReturn)} left`;
+    ev.movement === 'UNKNOWN' ? t.live.locationUnknown
+      : ev.movement === 'STATIONARY' ? t.live.notMoving(fmtMinutes(ev.stationaryMinutes ?? 0))
+        : t.live.moving;
+  const gps = ev.gps === 'FRESH' ? t.live.gpsOk : ev.gps === 'STALE' ? t.live.gpsLost : t.live.gpsNoFix;
+  const back = ev.minutesToReturn > 0 ? t.live.late(fmtMinutes(ev.minutesToReturn)) : t.live.left(fmtMinutes(ev.minutesToReturn));
 
   return (
     <Screen>
@@ -86,25 +92,35 @@ export default function Live() {
       <View style={{ backgroundColor: level.color, borderRadius: 14, padding: 16 }}>
         <Text style={{ color: colors.cream, fontSize: 22, fontWeight: '700' }}>{level.label} · {ev.score}/100</Text>
         <Text style={{ color: colors.cream, fontSize: 16, marginTop: 4 }}>{where} · {gps}</Text>
-        <Text style={{ color: colors.cream, fontSize: 16 }}>Return: {back}</Text>
+        <Text style={{ color: colors.cream, fontSize: 16 }}>{t.live.returnLine(back)}</Text>
       </View>
 
-      {ev.reasons.length > 0 && (
-        <Card tone="warn">
-          <Body>Why:</Body>
-          {ev.reasons.map((r) => <Body key={r} muted>• {REASON[r]}</Body>)}
-        </Card>
-      )}
+      <Card>
+        <HikeTimeline startedAt={hike.startedAt} plannedReturnAt={hike.plannedReturnAt} now={ev.evaluatedAt}
+          etaAt={ev.routeProgress?.etaAt ?? null} />
+      </Card>
+
+      {map && <RouteMap height={210} route={hike.route} track={map.track} position={map.position} language={lang} />}
+      {map?.caption && <Body muted>{map.caption}</Body>}
+      {hike.route.length < 2 && <Body muted>{t.live.noRoute}</Body>}
+
+      {/* Why the score is what it is: each signal and its points (from the engine itself). */}
+      <Card tone={ev.reasons.length > 0 ? 'warn' : undefined}>
+        <Body>{ev.reasons.length > 0 ? t.live.why : t.live.signals}</Body>
+        <RiskBreakdown evaluation={ev} />
+        {series.length > 2 && <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text, marginTop: 4 }}>{t.live.riskDuring}</Text>}
+        {series.length > 2 && <RiskChart series={series} plannedReturnAt={hike.plannedReturnAt} />}
+      </Card>
 
       {network === 'OFFLINE' && (
-        <Card tone="warn"><Body>Offline. {queuedEvents} updates are stored on the phone and will sync later.</Body></Card>
+        <Card tone="warn"><Body>{t.live.offline(queuedEvents)}</Body></Card>
       )}
 
       {incident && incident.status === 'OPEN' && (
         <Card tone={incident.delivery === 'CONTACT_NOTIFIED' ? 'ok' : 'danger'}>
-          <Body>Alert to your trusted contact</Body>
-          <Body muted>{DELIVERY_TEXT[incident.delivery]}</Body>
-          <Button title="Preview what your contact sees" variant="secondary"
+          <Body>{t.live.alertTitle}</Body>
+          <Body muted>{t.delivery[incident.delivery]}</Body>
+          <Button title={t.live.preview} variant="secondary"
             onPress={() => router.push({ pathname: '/contact-preview', params: { id: hike.id } })} />
         </Card>
       )}
@@ -114,21 +130,26 @@ export default function Live() {
       {/* Safety rule 5: SOS always asks first. */}
       {ev.reasons.includes('MANUAL_SOS') ? (
         <Card tone="danger">
-          <Body>SOS is active. Stay where you are if it is safe, keep your phone on, and call 112 if you can.</Body>
+          <Body>{t.live.sosActive}</Body>
         </Card>
       ) : confirmSos ? (
         <Card tone="danger">
-          <Body>Send SOS to your trusted contact now?</Body>
-          <Body muted>This does not call 112. If you can, call 112 yourself.</Body>
-          <Button title="Yes, send SOS" variant="danger" busy={busy}
+          <Body>{t.live.sosConfirm}</Body>
+          <Body muted>{t.live.sosNo112}</Body>
+          <Button title={t.live.sosYes} variant="danger" busy={busy}
             onPress={() => act(async () => { await api.sendSos(hike.id); logPilot('SOS_CONFIRM'); setConfirmSos(false); })} />
-          <Button title="Cancel" variant="secondary" onPress={() => { logPilot('SOS_CANCEL'); setConfirmSos(false); }} />
+          <Button title={t.common.cancel} variant="secondary" onPress={() => { logPilot('SOS_CANCEL'); setConfirmSos(false); }} />
         </Card>
       ) : (
-        <Button title="SOS" variant="danger" onPress={() => { logPilot('SOS_OPEN'); setConfirmSos(true); }} />
+        <HoldButton
+          label="SOS"
+          accessibilityLabel="SOS"
+          accessibilityHint={t.live.sosHint}
+          onComplete={() => { logPilot('SOS_OPEN'); setConfirmSos(true); }}
+        />
       )}
 
-      <Button title="I'm back safe" busy={busy}
+      <Button title={t.live.backSafe} busy={busy}
         onPress={() => act(async () => {
           await api.finishHike(hike.id);
           logPilot('BACK_SAFE');
@@ -137,20 +158,9 @@ export default function Live() {
           if (router.canDismiss()) router.dismissAll(); else router.replace('/');
         })} />
 
-      <Body muted>HIKE SAFE does not call 112 and cannot guarantee delivery.</Body>
+      <Body muted>{t.common.no112Short}</Body>
+      <Credits />
 
-      {/* Hidden for pilot participants; the observer turns it on in Pilot mode. */}
-      {api === mockApi && pilot.showDemoPanel && (
-        <Card>
-          <Body>Prototype demo: simulate a situation</Body>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {SCENARIOS.map((s) => (
-              <Chip key={s.key} label={s.label} selected={mockControls.scenario === s.key}
-                onPress={() => changeScenario(s.key)} />
-            ))}
-          </View>
-        </Card>
-      )}
     </Screen>
   );
 }

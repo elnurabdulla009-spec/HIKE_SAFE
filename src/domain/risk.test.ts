@@ -119,10 +119,87 @@ describe('risk engine', () => {
     assert.deepEqual(r.reasons, []);
   });
 
-  it('return approaching adds a small signal', () => {
-    const r = evaluateRisk(input({ now: T0 + 220 * MIN, samples: walk(200, 220) }));
+  it('no route: "return is close" is judged from the clock only', () => {
+    const r = evaluateRisk(input({ now: T0 + 220 * MIN, hike: hike({ route: [] }), samples: walk(200, 220) }));
+    assert.equal(r.routeProgress, null);
     assert.ok(r.reasons.includes('RETURN_APPROACHING'));
     assert.equal(r.level, 'LOW');
+  });
+
+  describe('route progress and projected lateness', () => {
+    const L = 1112; // the test route: ~1.1 km straight south
+    /** One fix per minute from minute `t0` to `t1`, moving along the route from `a0` to `a1` metres. */
+    const along = (t0: number, t1: number, a0: number, a1: number, sideways = 0): LocationSample[] =>
+      Array.from({ length: t1 - t0 + 1 }, (_, i) => ({
+        lat: START.lat - (a0 + ((a1 - a0) * i) / (t1 - t0)) / 111_320,
+        lng: START.lng + sideways / (111_320 * Math.cos((43.15 * Math.PI) / 180)),
+        timestamp: T0 + (t0 + i) * MIN,
+        accuracy: 8,
+      }));
+
+    it('heading OUT: the goal is still ahead, so the way home is to the goal and back', () => {
+      const r = evaluateRisk(input({ now: T0 + 30 * MIN, samples: along(10, 30, 100, 600) })); // 25 m/min
+      const p = r.routeProgress!;
+      assert.equal(p.direction, 'OUT');
+      assert.ok(Math.abs(p.alongM - 600) < 5, String(p.alongM));
+      assert.ok(Math.abs(p.lengthM - L) < 5, String(p.lengthM));
+      assert.ok(Math.abs(p.remainingM - (L - 600 + L)) < 10, String(p.remainingM));
+      assert.equal(p.paceMeasured, true);
+      assert.equal(p.paceMPerMin, 25);
+      assert.ok(p.projectedLateMin < 0); // plenty of time
+      assert.ok(!r.reasons.includes('LATE_PROJECTED') && !r.reasons.includes('RETURN_APPROACHING'));
+    });
+
+    it('far out with little time left → LATE_PROJECTED, scaled by how late', () => {
+      // 20 min before the planned return, still walking OUT at 600 m: ~1.6 km to go at 50 m/min ≈ 33 min.
+      const r = evaluateRisk(input({ now: T0 + 220 * MIN, samples: along(200, 220, 0, 600) }));
+      assert.equal(r.routeProgress!.direction, 'OUT');
+      assert.ok(r.routeProgress!.projectedLateMin > 5);
+      const c = r.contributions.find((x) => x.reason === 'LATE_PROJECTED')!;
+      assert.equal(c.points, 10 + Math.floor(r.routeProgress!.projectedLateMin / 3));
+    });
+
+    it('heading BACK close to the trailhead with 10 min left → no time signal at all', () => {
+      const r = evaluateRisk(input({ now: T0 + 230 * MIN, samples: along(210, 230, 900, 150) }));
+      assert.equal(r.routeProgress!.direction, 'BACK');
+      assert.ok(Math.abs(r.routeProgress!.remainingM - 150) < 10);
+      assert.deepEqual(r.reasons, []);
+    });
+
+    it('standing still: direction comes from the plan (goal not reached yet → still going there)', () => {
+      const still = Array.from({ length: 40 }, (_, i) => ({ lat: START.lat - 800 / 111_320, lng: START.lng, timestamp: T0 + (150 + i) * MIN, accuracy: 8 }));
+      const r = evaluateRisk(input({ now: T0 + 189 * MIN, samples: still }));
+      assert.equal(r.routeProgress!.direction, 'OUT');
+      assert.equal(r.routeProgress!.directionMeasured, false);
+      assert.equal(r.routeProgress!.paceMeasured, false);
+      assert.ok(Math.abs(r.routeProgress!.remainingM - (L - 800 + L)) < 15);
+    });
+
+    it('standing still after visiting the goal → coming back', () => {
+      const trip = [...along(100, 130, 0, L), ...along(131, 140, L - 60, 700)];
+      const still = Array.from({ length: 30 }, (_, i) => ({ lat: START.lat - 700 / 111_320, lng: START.lng, timestamp: T0 + (141 + i) * MIN, accuracy: 8 }));
+      const r = evaluateRisk(input({ now: T0 + 170 * MIN, samples: [...trip, ...still] }));
+      assert.equal(r.routeProgress!.direction, 'BACK');
+      assert.ok(Math.abs(r.routeProgress!.remainingM - 700) < 15);
+    });
+
+    it('just started at the trailhead: the whole trip is still ahead', () => {
+      const r = evaluateRisk(input({ now: T0 + 2 * MIN, samples: along(0, 2, 0, 20) }));
+      assert.equal(r.routeProgress!.direction, 'OUT');
+      assert.ok(r.routeProgress!.remainingM > 2 * L - 50);
+    });
+
+    it('off the route: getting back onto it is part of the way home', () => {
+      const r = evaluateRisk(input({ now: T0 + 30 * MIN, samples: along(10, 30, 900, 400, 500) }));
+      assert.ok(Math.abs(r.routeProgress!.remainingM - (400 + 500)) < 15, String(r.routeProgress!.remainingM));
+    });
+
+    it('RULE 01: GPS lost → no position, no progress; only the clock is used', () => {
+      const r = evaluateRisk(input({ now: T0 + 220 * MIN, samples: along(100, 150, 0, 600) }));
+      assert.equal(r.gps, 'STALE');
+      assert.equal(r.routeProgress, null);
+      assert.ok(r.reasons.includes('RETURN_APPROACHING'));
+    });
   });
 
   it('overdue 30+ minutes escalates even when moving normally', () => {
@@ -176,6 +253,26 @@ describe('risk engine', () => {
     );
     assert.equal(r.score, 0);
     assert.equal(r.shouldEscalate, false);
+    assert.deepEqual(r.contributions, []);
+  });
+
+  it('explains itself: one contribution per reason, and they add up to the score', () => {
+    // Overdue by 50 min (30 + 25) + GPS lost (15) = 70.
+    const r = evaluateRisk(input({ now: T0 + 290 * MIN, samples: walk(0, 60) }));
+    assert.deepEqual(r.contributions.map((c) => c.reason), r.reasons);
+    assert.deepEqual(r.contributions, [
+      { reason: 'RETURN_OVERDUE', points: 55 },
+      { reason: 'GPS_UNKNOWN', points: 15 },
+    ]);
+    assert.equal(r.score, 70);
+  });
+
+  it('explains SOS as filling the rest up to 100', () => {
+    const r = evaluateRisk(input({ now: T0 + 20 * MIN, samples: walk(0, 20), sosActive: true, batteryLevel: 0.1 }));
+    assert.deepEqual(r.contributions, [
+      { reason: 'LOW_BATTERY', points: 10 },
+      { reason: 'MANUAL_SOS', points: 90 },
+    ]);
   });
 });
 

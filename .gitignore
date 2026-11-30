@@ -17,3 +17,6 @@ blob-report/
 
 # Local Claude Code settings
 .claude/
+
+# npm run check:native output (iOS/Android bundles, only to check they build)
+.native-check/
