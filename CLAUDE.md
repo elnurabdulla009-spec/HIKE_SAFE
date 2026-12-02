@@ -92,3 +92,22 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
   `telegram-webhook` + `notify-contacts`. Setup steps: README "Telegram alerts". Mock: `mockControls.connectTelegram()`.
 - Next: run the pilot, analyse the CSV; switch to `EXPO_PUBLIC_API=real` (needs custom SMTP for the 6-digit code);
   background GPS → SQLite → offline sync queue; a GitHub Actions deploy instead of a manual `gh-pages` push.
+
+## Context from the planning chat
+- Course: Sustain System. Assignment 4 "Prototype & Pilot Plan". Defense: Thursday Dec 3, 2026, in a lecture hall,
+  shown in a browser on a classmate's Windows laptop. The pilot runs the week after.
+- Live demo: https://elnurabdulla009-spec.github.io/HIKE_SAFE/ (mock backend only). Demo flow for the defense:
+  pick EN on the welcome screen → sign in (123456) → add trusted contact → pick a trail on the map → start hike →
+  open Pilot mode (tap "HIKE SAFE" 3 times or /pilot) → "Show demo panel on app screens" → Simulator (late, no GPS,
+  offline) → "Preview what your contact sees" → SOS (hold 3 s, then confirm) → "I'm back safe".
+  The demo panel setting is per browser: turn it on on the presentation laptop. Ctrl+F5 if an old version shows.
+- Pilot design (agreed so far): runs on ONE device (ours) in a classroom; participants never go to the mountains;
+  observer uses hidden Pilot mode (participant codes P01…, Tasks A plan a hike / B read live states / C contact reads
+  alert, CSV export, no names/emails/phones logged). Participants: adult students/young people in Almaty who hiked at
+  least once in the last 12 months. Planned 8–10 participants, ~20–25 min each.
+- Draft thresholds (our own targets, not from research — still being confirmed): ≥80% complete Task A without help;
+  median Task A ≤3 min; ≥90% read "Location unknown" correctly; ≥80% of contacts name a correct action after reading
+  the alert; average usefulness ≥4/5.
+- Team: Elnur owns the repo and merges PRs himself. Groupmate `pharmakaka` built PR #4 (map, simulator, EN/RU/KK,
+  Telegram demo). Demeu is paused.
+- Telegram alerts: server code exists but is NOT deployed; on the site it is only a demo.
