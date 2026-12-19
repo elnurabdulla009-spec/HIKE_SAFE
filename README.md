@@ -274,6 +274,11 @@ In the mountains there is often no network. The live screen and its **SOS / Call
 live screen appears within a few seconds. Hold SOS 3 s → confirm → "saved on this phone", three buttons.
 Turn airplane mode off: within about a minute the screen says SOS is active (sent to the server).
 
+## Field test and defense
+
+- `docs/field-test.md`: short checklist for the Android field test (Kazakh).
+- `docs/defense-demo.md`: demo plan for the defense, with fallbacks when there is no network (Kazakh).
+
 ## GPS retention (privacy)
 
 Location history is sensitive, so it is kept for **30 days** (`src/domain/retention.ts`), on the server and on
@@ -403,31 +408,60 @@ GPS points: if the phone died, the contact reads "location unknown since 16:40",
 Server code: `src/server/` (unit-tested with `npm test`). `npm run sync:functions` copies `src/domain` and
 `src/server` into `supabase/functions/_shared/` (a test fails if the copies are out of date).
 
-Setup (once, by whoever owns the Supabase project). Never paste the bot token or secrets into chats or Git.
+Setup (once, by whoever owns the Supabase project). Secrets are typed into the terminal hidden (`read -rs`)
+and kept in shell variables, so they never appear on screen, in the shell history, in chats or in Git.
+Do all terminal steps in ONE terminal window (the variables live only there).
 
-1. In Telegram open **@BotFather** → `/newbot` → name `HIKE SAFE alerts`, username e.g. `HikeSafeAlertsBot`.
-   Keep the token in a password manager.
-2. Supabase **SQL Editor**: run `supabase/migrations/20261128000000_telegram_alerts.sql`.
-   **Database → Extensions**: enable `pg_net` (pg_cron is already on).
-3. Generate two random secrets (`openssl rand -hex 32`, twice): `NOTIFY_SECRET` and `TELEGRAM_WEBHOOK_SECRET`.
-4. With the [Supabase CLI](https://supabase.com/docs/guides/cli): `supabase login`, `supabase link --project-ref <ref>`, then
+1. **Bot.** Telegram → **@BotFather** → `/newbot` → name `HIKE SAFE alerts`, a username ending in `bot`
+   (e.g. `HikeSafeAlertsBot`). BotFather shows the token: keep it in a password manager.
+2. **Database** (Supabase → SQL Editor), in this order, each file once:
+   `20261128000000_telegram_alerts.sql`, `20261220000000_gps_retention.sql` (if not run yet),
+   `20261221000000_sos_after_alert.sql`. Then **Database → Extensions**: turn on `pg_net` (and `pg_cron`).
+3. **Supabase CLI**: `brew install supabase/tap/supabase`, then `supabase login` (opens the browser) and, in the
+   project folder, `supabase link --project-ref <ref>` (`<ref>` = the part before `.supabase.co`).
+4. **Secrets into variables** (nothing is shown while you type/paste; press Enter):
    ```bash
-   supabase secrets set TELEGRAM_BOT_TOKEN=<token> NOTIFY_SECRET=<secret1> TELEGRAM_WEBHOOK_SECRET=<secret2>
+   read -rs TG_TOKEN
+   ```
+   ```bash
+   NOTIFY_SECRET=$(openssl rand -hex 32)
+   ```
+   ```bash
+   WEBHOOK_SECRET=$(openssl rand -hex 32)
+   ```
+   ```bash
+   SB_REF=<ref>
+   ```
+5. **Secrets into Supabase** (the functions read them; `SUPABASE_URL` / service key are provided by Supabase):
+   ```bash
+   supabase secrets set TELEGRAM_BOT_TOKEN="$TG_TOKEN" NOTIFY_SECRET="$NOTIFY_SECRET" TELEGRAM_WEBHOOK_SECRET="$WEBHOOK_SECRET"
+   ```
+6. **Deploy** (`--no-verify-jwt`: Telegram and pg_cron cannot send a Supabase JWT; each function checks its own secret):
+   ```bash
    npm run sync:functions
+   ```
+   ```bash
    supabase functions deploy telegram-webhook --no-verify-jwt
+   ```
+   ```bash
    supabase functions deploy notify-contacts --no-verify-jwt
    ```
-   (`--no-verify-jwt`: Telegram and pg_cron cannot send a Supabase JWT; each function checks its own secret.)
-5. Point the bot at the webhook (in your own terminal):
+7. **Webhook**: tell Telegram where to send messages to the bot, then check (`"url"` is set, no `last_error_message`):
    ```bash
-   curl https://api.telegram.org/bot<token>/setWebhook \
-     -d url=https://<ref>.supabase.co/functions/v1/telegram-webhook \
-     -d secret_token=<secret2> -d 'allowed_updates=["message"]'
+   curl -s "https://api.telegram.org/bot$TG_TOKEN/setWebhook" -d url="https://$SB_REF.supabase.co/functions/v1/telegram-webhook" -d secret_token="$WEBHOOK_SECRET" -d 'allowed_updates=["message"]'
    ```
-6. Schedule the job (SQL Editor; the secret is kept in Vault, not in the cron command):
+   ```bash
+   curl -s "https://api.telegram.org/bot$TG_TOKEN/getWebhookInfo"
+   ```
+8. **Test the job by hand**: should answer `{"alertsSent":0,"backSafeSent":0,"failed":0}` (a 401 = wrong secret):
+   ```bash
+   curl -s -X POST "https://$SB_REF.supabase.co/functions/v1/notify-contacts" -H "Authorization: Bearer $NOTIFY_SECRET"
+   ```
+9. **Cron every minute.** Copy the secret to the clipboard (not shown): `printf %s "$NOTIFY_SECRET" | pbcopy`.
+   In the SQL Editor paste it in place of `<NOTIFY_SECRET>` and run (Vault keeps it out of the cron command):
    ```sql
    select vault.create_secret('https://<ref>.supabase.co', 'project_url');
-   select vault.create_secret('<secret1>', 'notify_secret');
+   select vault.create_secret('<NOTIFY_SECRET>', 'notify_secret');
    select cron.schedule('notify-contacts', '* * * * *', $$
      select net.http_post(
        url := (select decrypted_secret from vault.decrypted_secrets where name = 'project_url') || '/functions/v1/notify-contacts',
@@ -436,7 +470,18 @@ Setup (once, by whoever owns the Supabase project). Never paste the bot token or
        body := '{}'::jsonb)
    $$);
    ```
-7. In `.env` add `EXPO_PUBLIC_TELEGRAM_BOT=<bot username>` (public, not a secret) and restart the app.
+   Then copy something else (so the secret leaves the clipboard). Check after 2 minutes:
+   `select status, return_message from cron.job_run_details order by start_time desc limit 3;` → `succeeded`.
+10. **App**: the bot's username is public (not a secret). For the APK add it to EAS, then build a new APK:
+    `eas env:create --environment preview --name EXPO_PUBLIC_TELEGRAM_BOT --value <username> --visibility plaintext`.
+    For Expo Go add `EXPO_PUBLIC_TELEGRAM_BOT=<username>` to `.env`.
+
+If a secret leaks: BotFather → `/revoke` gives a new token; new `openssl` secrets → repeat steps 4–7 and 9
+(`select vault.update_secret(...)` or delete and re-create the vault secret).
+
+**SOS after the alert.** If the contact already got the overdue alert and the hiker then presses SOS, the
+contact gets one more message starting with "URGENT UPDATE: … has now pressed SOS". Until Telegram confirms
+it, the app does not say "Contact notified" (a DB trigger clears `contact_notified_at`; the job sets it again).
 
 Check: add a contact, send yourself the link, tap Start (the bot greets you), start a hike, hold SOS and confirm.
 Within a minute the alert arrives in Telegram and the app shows "Contact notified.".

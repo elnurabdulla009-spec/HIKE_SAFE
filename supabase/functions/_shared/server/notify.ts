@@ -1,7 +1,8 @@
 // The "notify contacts" job (Edge Function `notify-contacts`, run every minute by pg_cron).
 //
 // For every OPEN incident: send the alert once to every trusted contact who connected Telegram,
-// with the last known position as a map pin. After Telegram confirms at least one message,
+// with the last known position as a map pin. If the hiker presses SOS AFTER a contact got the
+// overdue alert, that contact gets one more, urgent alert (kind 'SOS'): an SOS is never silent. After Telegram confirms at least one message,
 // set incidents.contact_notified_at (RULE 04: only the server, only after a real confirmation).
 // For every recently RESOLVED incident: tell the notified contacts that the hiker is back.
 //
@@ -32,7 +33,8 @@ export interface ConnectedContact {
   telegramChatId: number;
 }
 
-export type NotificationKind = 'ALERT' | 'RESOLVED';
+/** ALERT = first alert (overdue or SOS); SOS = SOS pressed after the ALERT; RESOLVED = back safe. */
+export type NotificationKind = 'ALERT' | 'SOS' | 'RESOLVED';
 
 export interface NotificationRow {
   incidentId: string;
@@ -63,6 +65,11 @@ export interface NotifyResult {
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
 
+/** First line of the SOS update to a contact who already got the overdue alert. */
+export function sosUpdateLine(hikerName: string): string {
+  return `URGENT UPDATE: ${hikerName} has now pressed SOS in the app.`;
+}
+
 export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: number): Promise<NotifyResult> {
   const result: NotifyResult = { alertsSent: 0, backSafeSent: 0, failed: 0 };
 
@@ -71,9 +78,16 @@ export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: numb
     const contacts = await store.connectedContacts(incident.userId);
     if (contacts.length === 0) continue;
     const done = await store.notifications(incident.id);
-    const pending = contacts.filter((c) => {
-      const row = done.find((n) => n.contactId === c.id && n.kind === 'ALERT');
-      return !row || (row.sentAt === null && row.attempts < MAX_ATTEMPTS);
+    const isSos = incident.reasons.includes('MANUAL_SOS');
+    const row = (c: ConnectedContact, kind: NotificationKind) => done.find((n) => n.contactId === c.id && n.kind === kind);
+    const owed = (r: NotificationRow | undefined) => !r || (r.sentAt === null && r.attempts < MAX_ATTEMPTS);
+    // Which message each contact still needs: the first alert, or (it was sent before the SOS) the SOS update.
+    const pending = contacts.flatMap((c): { c: ConnectedContact; kind: NotificationKind }[] => {
+      const alert = row(c, 'ALERT');
+      if (!alert || alert.sentAt === null) return owed(alert) ? [{ c, kind: 'ALERT' }] : [];
+      // The ALERT was delivered. An SOS row records "this contact was told about the SOS" (an ALERT
+      // sent while the SOS was already known writes one too), so the SOS update goes out once.
+      return isSos && owed(row(c, 'SOS')) ? [{ c, kind: 'SOS' }] : [];
     });
     if (pending.length === 0) continue;
 
@@ -91,9 +105,9 @@ export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: numb
     const hikerName = await store.hikerName(incident.userId);
 
     let anySent = false;
-    for (const c of pending) {
-      const previous = done.find((n) => n.contactId === c.id && n.kind === 'ALERT');
-      const text = buildContactAlert({
+    for (const { c, kind } of pending) {
+      const previous = row(c, kind);
+      const alertText = buildContactAlert({
         hikerName,
         contactName: c.name,
         destination: incident.hike.destination,
@@ -103,18 +117,25 @@ export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: numb
         lastFixPosition: lastFix ? { lat: lastFix.lat, lng: lastFix.lng } : null,
         formatTime: almatyTime,
       });
+      const text = kind === 'SOS' ? `${sosUpdateLine(hikerName)} ${alertText}` : alertText;
       try {
         await bot.sendMessage(c.telegramChatId, text);
         anySent = true;
         result.alertsSent++;
-        await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind: 'ALERT', attempts: (previous?.attempts ?? 0) + 1, sentAt: now, lastError: null });
+        await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind, attempts: (previous?.attempts ?? 0) + 1, sentAt: now, lastError: null });
+        // This first alert already said "pressed SOS": no separate SOS update for this contact.
+        if (kind === 'ALERT' && isSos) {
+          await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind: 'SOS', attempts: 0, sentAt: now, lastError: null });
+        }
         // The pin is a bonus: if it fails, the alert text was still delivered.
         if (lastFix) await bot.sendLocation(c.telegramChatId, lastFix.lat, lastFix.lng).catch(() => {});
       } catch (e) {
         result.failed++;
-        await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind: 'ALERT', attempts: (previous?.attempts ?? 0) + 1, sentAt: null, lastError: errorText(e) });
+        await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind, attempts: (previous?.attempts ?? 0) + 1, sentAt: null, lastError: errorText(e) });
       }
     }
+    // contact_notified_at is cleared by a DB trigger when SOS is added to a notified incident, so
+    // the app says "notified" again only after the SOS update was confirmed (RULE 04).
     if (anySent && incident.contactNotifiedAt === null) await store.markContactNotified(incident.id, now);
   }
 
@@ -122,7 +143,7 @@ export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: numb
   for (const incident of await store.resolvedSince(now - 24 * 60 * MIN)) {
     if (incident.resolvedAt === null) continue;
     const done = await store.notifications(incident.id);
-    const alerted = done.filter((n) => n.kind === 'ALERT' && n.sentAt !== null).map((n) => n.contactId);
+    const alerted = done.filter((n) => n.kind !== 'RESOLVED' && n.sentAt !== null).map((n) => n.contactId);
     if (alerted.length === 0) continue;
     const contacts = (await store.connectedContacts(incident.userId)).filter((c) => alerted.includes(c.id));
     const hikerName = await store.hikerName(incident.userId);

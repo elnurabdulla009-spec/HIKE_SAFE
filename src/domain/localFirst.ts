@@ -58,6 +58,12 @@ export function offlineStep(
   let incident = applyEvaluation(rec.hike, rec.incident, evaluation, newId);
   const onServer = rec.incidentOnServer && incident !== null && incident.id === rec.incident?.id;
   if (incident && !onServer && queued) incident = advanceDelivery(incident, 'QUEUED_OFFLINE');
+  // RULE 04: the contact was told about the overdue hike, NOT about this new SOS. Until the server
+  // relays the SOS (and sets contact_notified_at again), the phone must not say "contact notified".
+  const sosIsNew = incident?.reasons.includes('MANUAL_SOS') && !rec.incident?.reasons.includes('MANUAL_SOS');
+  if (incident && sosIsNew && incident.delivery === 'CONTACT_NOTIFIED') {
+    incident = { ...incident, delivery: queued ? 'QUEUED_OFFLINE' : 'LOCAL_ONLY' };
+  }
   return { rec: { ...rec, incident, incidentOnServer: onServer }, incident };
 }
 

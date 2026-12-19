@@ -256,7 +256,7 @@ describe('real API without network (fake server)', () => {
     await api.sendSos(hike.id);
     const offline = await waitFor(api, hike.id, (s) => s.network === 'OFFLINE' && s.sosPending);
     assert.equal(offline.incident?.id, 'srv-1');
-    assert.equal(offline.incident?.delivery, 'CONTACT_NOTIFIED', 'true: the contact got the overdue alert');
+    assert.equal(offline.incident?.delivery, 'QUEUED_OFFLINE', 'the contact knows "late", not "SOS": never "notified" now');
 
     server.mode = 'online';
     await waitFor(api, hike.id, (s) => s.network === 'ONLINE' && !s.sosPending);

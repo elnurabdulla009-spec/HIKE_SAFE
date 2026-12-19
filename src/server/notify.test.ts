@@ -106,6 +106,49 @@ describe('notify-contacts job', () => {
     assert.match(sent[0].text!, /Elnur pressed SOS in the app\./);
   });
 
+  it('SOS after the overdue alert: each contact gets ONE urgent SOS update, and "notified" again only after it', async () => {
+    const inc = incident();
+    const { store, notified } = fakeStore({ incidents: [inc] });
+    const { bot, sent } = fakeBot();
+    await runNotifyJob(store, bot, NOW); // overdue alert to both
+    sent.length = 0;
+    // The hiker presses SOS; the DB trigger cleared contact_notified_at.
+    inc.reasons = ['RETURN_OVERDUE', 'MANUAL_SOS'];
+    inc.contactNotifiedAt = null;
+    delete notified.inc1;
+    const r = await runNotifyJob(store, bot, NOW + 5 * MIN);
+    assert.equal(r.alertsSent, 2);
+    const texts = sent.filter((x) => x.text).map((x) => x.text!);
+    assert.equal(texts.length, 2);
+    assert.match(texts[0], /^URGENT UPDATE: Elnur has now pressed SOS in the app\. HIKE SAFE alert for Aigerim:/);
+    assert.match(texts[0], /Elnur pressed SOS in the app\./);
+    assert.equal(notified.inc1, NOW + 5 * MIN, 'notified again after the SOS update was confirmed');
+    sent.length = 0;
+    await runNotifyJob(store, bot, NOW + 6 * MIN);
+    assert.equal(sent.length, 0, 'never twice');
+  });
+
+  it('an alert that already said SOS is not followed by an SOS update; a failed SOS update is retried', async () => {
+    const inc = incident({ reasons: ['RETURN_OVERDUE', 'MANUAL_SOS'] });
+    const { store } = fakeStore({ incidents: [inc] });
+    const { bot, sent } = fakeBot();
+    await runNotifyJob(store, bot, NOW);
+    sent.length = 0;
+    await runNotifyJob(store, bot, NOW + MIN);
+    assert.equal(sent.length, 0);
+
+    const inc2 = incident({ id: 'inc2' });
+    const two = fakeStore({ incidents: [inc2] });
+    await runNotifyJob(two.store, fakeBot().bot, NOW);
+    inc2.reasons = ['RETURN_OVERDUE', 'MANUAL_SOS'];
+    const flaky = fakeBot([111]);
+    await runNotifyJob(two.store, flaky.bot, NOW + MIN);
+    assert.deepEqual(flaky.sent.filter((x) => x.text).map((x) => x.chatId), [222]);
+    const ok = fakeBot();
+    await runNotifyJob(two.store, ok.bot, NOW + 2 * MIN);
+    assert.deepEqual(ok.sent.filter((x) => x.text).map((x) => x.chatId), [111], 'only the one that failed');
+  });
+
   it('"back safe" goes only to contacts who got the alert, once', async () => {
     const { store, notifications } = fakeStore({ incidents: [incident()] });
     const { bot, sent } = fakeBot([222]); // Dana never got the alert
