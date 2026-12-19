@@ -20,8 +20,9 @@ describe('translations', () => {
     }
   });
 
-  it('Russian and Kazakh translate every error message the demo backend can show', () => {
-    const src = readFileSync(new URL('../data/mockApi.ts', import.meta.url), 'utf8');
+  it('Russian and Kazakh translate every error message the demo and real backends can show', () => {
+    const src = ['../data/mockApi.ts', '../data/realApi.ts']
+      .map((f) => readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
     const messages = [...src.matchAll(/new ApiError\('[A-Z_]+', '([^']+)'\)/g)].map((m) => m[1]);
     assert.ok(messages.length >= 8);
     for (const m of messages) {

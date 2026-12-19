@@ -119,6 +119,50 @@ What is real in stage 2: email-code sign-in, trusted contacts, starting and fini
 server GPS points, and SOS that creates the single incident for the hike. Not yet: background GPS, offline queue,
 and notifying the contact (stages 3 and 5).
 
+## Real backend on an Android phone (stage 1)
+
+The web demo on GitHub Pages always stays on the mock (`npm run export:web` ignores `.env`). The phone app uses the
+real Supabase backend: `npm run start:real` for Expo Go now, and the APK build profile later (stage 3).
+
+### Sign-in email with a 6-digit code (custom SMTP, once)
+
+Supabase's built-in sender only sends a link and very few emails per hour. A project Gmail fixes both.
+Only the project owner does this. The app password is typed **only** into the Supabase dashboard, never into chats or Git.
+
+1. Create the project Gmail (e.g. `hikesafe.almaty@gmail.com`). Google Account → **Security** →
+   turn on **2-Step Verification**. Then open <https://myaccount.google.com/apppasswords>, create an app
+   password named `Supabase`, and copy the 16 letters (keep it in a password manager).
+2. Supabase dashboard → **Authentication → Emails → SMTP Settings** → *Enable custom SMTP*:
+   | Field | Value |
+   |---|---|
+   | Sender email | the project Gmail |
+   | Sender name | `HIKE SAFE` |
+   | Host | `smtp.gmail.com` |
+   | Port | `465` |
+   | Username | the project Gmail |
+   | Password | the 16-letter app password (no spaces) |
+3. **Authentication → Emails → Templates**: put `{{ .Token }}` into **both** templates, *Magic Link* (returning users)
+   and *Confirm signup* (the very first sign-in of a new email):
+   ```html
+   <h2>Your HIKE SAFE code</h2>
+   <p>Enter this code in the app: <strong>{{ .Token }}</strong></p>
+   <p>It works for 1 hour. If you did not request it, ignore this email.</p>
+   ```
+4. **Authentication → Sign In / Providers → Email**: *Email OTP Length* = `6` (the app field takes 6 digits),
+   *Email OTP Expiration* = `3600`.
+5. **Authentication → Rate Limits**: *emails per hour* = `30` is enough for the team and the field test.
+
+### Check it on a phone (Expo Go)
+
+```bash
+npm run start:real
+```
+
+Install **Expo Go** from the Play Store, keep the phone on the same Wi-Fi as the Mac, scan the QR code.
+Sign in with a real email, enter the code from the email, add a trusted contact, start and finish a hike.
+In Supabase **Table Editor**, `trusted_contacts` and `hikes` now have rows with your `user_id`.
+Row Level Security means a second account sees none of them (checked automatically by `supabase/tests/rls_test.sql`).
+
 ## Testing the database rules
 
 The database rules can be tested on any local PostgreSQL 15+ (no Supabase needed):

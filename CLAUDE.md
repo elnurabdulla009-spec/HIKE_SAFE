@@ -111,3 +111,14 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
 - Team: Elnur owns the repo and merges PRs himself. Groupmate `pharmakaka` built PR #4 (map, simulator, EN/RU/KK,
   Telegram demo). Demeu is paused.
 - Telegram alerts: server code exists but is NOT deployed; on the site it is only a demo.
+
+## Real Android app sprint (from 2026-12-19, about 2 weeks)
+- Decisions: Android only, APK (no Play Store). Contact alerts: (1) server Telegram bot = main, (2) backup SMS =
+  opens Messages with a ready text (expo-sms, hiker taps Send, never "contact notified"), (3) after a confirmed SOS:
+  "Call 112", "Call <contact>", "SMS <contact>" buttons that only open the dialer/Messages (no CALL_PHONE/SEND_SMS).
+  The web demo stays on the mock.
+- Stage 0 (`frontend/kz-phone`): Kazakhstan phone format. Waiting for merge.
+- Stage 1 (`backend/real-backend-android`, on top of stage 0): `npm run start:real` (Expo Go on the real backend),
+  README "Real backend on an Android phone": Gmail SMTP + `{{ .Token }}` in Magic Link AND Confirm signup, OTP length 6.
+  Needs Elnur: project Gmail + app password typed into Supabase. Then sign in on a phone.
+- DB tests without psql: Docker `postgres:15-alpine`, run auth_stub + all migrations + rls_test.sql.

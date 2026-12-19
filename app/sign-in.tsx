@@ -42,6 +42,7 @@ export default function SignIn() {
       ) : (
         <>
           <Body>{t.signIn.codeSent(email.trim())}</Body>
+          {api !== mockApi && <Body muted>{t.signIn.realHint}</Body>}
           <Field label={t.signIn.code} value={code} onChangeText={setCode} placeholder="123456"
             keyboardType="number-pad" maxLength={6} />
           <ErrorText message={error} />
