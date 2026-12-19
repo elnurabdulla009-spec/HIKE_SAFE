@@ -52,20 +52,36 @@ describe('local first: SOS without network', () => {
     assert.equal(pendingCount(next, 5), 5 + 1 + 1);
   });
 
+  it('SOS offline after the contact got the overdue alert: never "notified" until the server relays the SOS', () => {
+    const notified: LocalHikeRecord = {
+      ...requestSos(newRecord(hike, 'u1'), NOW),
+      incident: serverIncident(['RETURN_OVERDUE'], 'CONTACT_NOTIFIED'),
+      incidentOnServer: true,
+    };
+    const { rec, incident } = offlineStep(notified, evalAt(true), ids());
+    assert.equal(incident?.id, 'srv-1', 'same incident (rule 02)');
+    assert.ok(incident?.reasons.includes('MANUAL_SOS'));
+    assert.equal(incident?.delivery, 'QUEUED_OFFLINE');
+    assert.equal(offlineStep(rec, evalAt(true), ids()).incident?.delivery, 'QUEUED_OFFLINE', 'stays honest on the next refresh');
+    // Without SOS nothing changes: the overdue alert really was delivered.
+    const noSos = { ...notified, sosRequestedAt: null };
+    assert.equal(offlineStep(noSos, evalAt(false), ids()).incident?.delivery, 'CONTACT_NOTIFIED');
+  });
+
   it('offline again: the same provisional incident is updated, not a second one (rule 02)', () => {
     const first = offlineStep(requestSos(newRecord(hike, 'u1'), NOW), evalAt(true), ids()).rec;
     const second = offlineStep(first, evalAt(true), () => 'local-NEW').rec;
     assert.equal(second.incident?.id, 'local-1');
   });
 
-  it('offline: an incident the server already has keeps its real delivery state', () => {
-    const rec: LocalHikeRecord = { ...newRecord(hike, 'u1'), incident: serverIncident(['RETURN_OVERDUE'], 'CONTACT_NOTIFIED'), incidentOnServer: true };
+  it('offline: an incident the server already has keeps its real delivery state (SOS already relayed)', () => {
+    const rec: LocalHikeRecord = { ...newRecord(hike, 'u1'), incident: serverIncident(['RETURN_OVERDUE', 'MANUAL_SOS'], 'CONTACT_NOTIFIED'), incidentOnServer: true };
     const { incident, rec: next } = offlineStep(requestSos(rec, NOW), evalAt(true), ids());
     assert.equal(incident?.id, 'srv-1');
     assert.equal(incident?.delivery, 'CONTACT_NOTIFIED');
     assert.ok(incident?.reasons.includes('MANUAL_SOS'));
     assert.equal(next.incidentOnServer, true);
-    assert.equal(sosPending(next), true, 'but the SOS itself is still only on the phone');
+    assert.equal(sosPending(next), false, 'the server already has MANUAL_SOS: nothing waits');
   });
 
   it('nothing to escalate offline → no incident is invented', () => {

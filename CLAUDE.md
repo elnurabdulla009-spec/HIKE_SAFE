@@ -145,5 +145,9 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
   by phone id, live sync + background task ≤ 1/min), "I'm back safe" offline (SQLite v3 `finish_requests`,
   `api.pendingBackSafe()` → home warning), 30-day GPS retention (`src/domain/retention.ts`, phone purge per app
   start, server `purge_old_location_points()` + daily pg_cron, RLS test). Needs Elnur: run the migration + cron.
-  Known gap: notify-contacts may not re-alert when SOS is added to an already-notified OVERDUE incident.
+- Stage 2a/7 (`backend/telegram-sos-alert`): SOS after an overdue alert → each contact gets one "URGENT UPDATE"
+  (notifications.kind 'SOS', migration `20261221000000_sos_after_alert.sql`: trigger clears contact_notified_at when
+  MANUAL_SOS is added; the job sets it again). Phone: `offlineStep` never shows CONTACT_NOTIFIED for a new SOS.
+  README "Telegram alerts" = step-by-step deploy (secrets via `read -rs`, never on screen). Field test checklist
+  `docs/field-test.md`, defense plan A/B/C/D `docs/defense-demo.md` (Kazakh).
 - DB tests without psql: Docker `postgres:15-alpine`, run auth_stub + all migrations + rls_test.sql.

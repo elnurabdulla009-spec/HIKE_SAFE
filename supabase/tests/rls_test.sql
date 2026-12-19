@@ -115,6 +115,44 @@ do $$ begin
 end $$;
 reset role;
 
+-- ── SOS after the alert (migration 20261221000000): "notified" is cleared until the SOS update is sent
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+set request.jwt.claim.role = 'authenticated';
+insert into public.hikes (id, destination, started_at, planned_return_at)
+  values ('aaaaaaaa-0000-0000-0000-00000000005a', 'SOS test', now() - interval '5 hours', now() - interval '1 hour');
+insert into public.incidents (id, hike_id, source, peak_level, peak_score, reasons)
+  values ('aaaaaaaa-0000-0000-0000-00000000005b', 'aaaaaaaa-0000-0000-0000-00000000005a', 'DEVICE', 'HIGH', 70, array['RETURN_OVERDUE']);
+reset role;
+set request.jwt.claim.role = 'service_role';
+update public.incidents set contact_notified_at = now() where id = 'aaaaaaaa-0000-0000-0000-00000000005b';
+insert into public.notifications (incident_id, contact_id, kind, attempts, sent_at)
+  select 'aaaaaaaa-0000-0000-0000-00000000005b', c.id, 'SOS', 1, now() from public.trusted_contacts c where c.name = 'Ana';
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+set request.jwt.claim.role = 'authenticated';
+-- the phone adds SOS (it never touches contact_notified_at itself)
+update public.incidents set reasons = array['RETURN_OVERDUE', 'MANUAL_SOS'], peak_level = 'CRITICAL', peak_score = 100
+  where id = 'aaaaaaaa-0000-0000-0000-00000000005b';
+do $$ begin
+  if (select contact_notified_at from public.incidents where id = 'aaaaaaaa-0000-0000-0000-00000000005b') is not null then
+    raise exception 'FAIL: SOS on a notified incident must clear contact_notified_at';
+  end if;
+  raise notice 'PASS: SOS after the alert clears "contact notified" until the SOS update is confirmed';
+end $$;
+select pg_temp.expect_fail($$update public.incidents set contact_notified_at = now() where id = 'aaaaaaaa-0000-0000-0000-00000000005b'$$,
+  'user setting contact notified after SOS');
+reset role;
+set request.jwt.claim.role = 'service_role';
+update public.incidents set contact_notified_at = now() where id = 'aaaaaaaa-0000-0000-0000-00000000005b';
+update public.incidents set peak_score = 100 where id = 'aaaaaaaa-0000-0000-0000-00000000005b';
+do $$ begin
+  if (select contact_notified_at from public.incidents where id = 'aaaaaaaa-0000-0000-0000-00000000005b') is null then
+    raise exception 'FAIL: later updates must keep the new contact_notified_at';
+  end if;
+  raise notice 'PASS: the server marks it notified again after the SOS update';
+end $$;
+
 -- ── GPS upload from the phone (src/data/pointUpload.ts): the same fix sent twice = one row, no error
 set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';

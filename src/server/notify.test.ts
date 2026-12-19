@@ -106,6 +106,76 @@ describe('notify-contacts job', () => {
     assert.match(sent[0].text!, /Elnur pressed SOS in the app\./);
   });
 
+  it('SOS after the overdue alert: each contact gets ONE urgent SOS update, and "notified" again only after it', async () => {
+    const inc = incident();
+    const { store, notified } = fakeStore({ incidents: [inc] });
+    const { bot, sent } = fakeBot();
+    await runNotifyJob(store, bot, NOW); // overdue alert to both
+    sent.length = 0;
+    // The hiker presses SOS; the DB trigger cleared contact_notified_at.
+    inc.reasons = ['RETURN_OVERDUE', 'MANUAL_SOS'];
+    inc.contactNotifiedAt = null;
+    delete notified.inc1;
+    const r = await runNotifyJob(store, bot, NOW + 5 * MIN);
+    assert.equal(r.alertsSent, 2);
+    const texts = sent.filter((x) => x.text).map((x) => x.text!);
+    assert.equal(texts.length, 2);
+    assert.match(texts[0], /^URGENT UPDATE: Elnur has now pressed SOS in the app\. HIKE SAFE alert for Aigerim:/);
+    assert.match(texts[0], /Elnur pressed SOS in the app\./);
+    assert.equal(notified.inc1, NOW + 5 * MIN, 'notified again after the SOS update was confirmed');
+    sent.length = 0;
+    await runNotifyJob(store, bot, NOW + 6 * MIN);
+    assert.equal(sent.length, 0, 'never twice');
+  });
+
+  it('an alert that already said SOS is not followed by an SOS update; a failed SOS update is retried', async () => {
+    const inc = incident({ reasons: ['RETURN_OVERDUE', 'MANUAL_SOS'] });
+    const { store } = fakeStore({ incidents: [inc] });
+    const { bot, sent } = fakeBot();
+    await runNotifyJob(store, bot, NOW);
+    sent.length = 0;
+    await runNotifyJob(store, bot, NOW + MIN);
+    assert.equal(sent.length, 0);
+
+    const inc2 = incident({ id: 'inc2' });
+    const two = fakeStore({ incidents: [inc2] });
+    await runNotifyJob(two.store, fakeBot().bot, NOW);
+    inc2.reasons = ['RETURN_OVERDUE', 'MANUAL_SOS'];
+    const flaky = fakeBot([111]);
+    await runNotifyJob(two.store, flaky.bot, NOW + MIN);
+    assert.deepEqual(flaky.sent.filter((x) => x.text).map((x) => x.chatId), [222]);
+    const ok = fakeBot();
+    await runNotifyJob(two.store, ok.bot, NOW + 2 * MIN);
+    assert.deepEqual(ok.sent.filter((x) => x.text).map((x) => x.chatId), [111], 'only the one that failed');
+  });
+
+  it('a failing SOS marker never turns a delivered first alert into a failed one', async () => {
+    const { store, notifications } = fakeStore({ incidents: [incident({ reasons: ['MANUAL_SOS'] })] });
+    const save = store.saveNotification;
+    store.saveNotification = async (row) => {
+      if (row.kind === 'SOS') throw new Error('violates check constraint "notifications_kind_check"');
+      return save(row);
+    };
+    const { bot, sent } = fakeBot();
+    const r = await runNotifyJob(store, bot, NOW);
+    assert.deepEqual([r.alertsSent, r.failed], [2, 0]);
+    assert.ok(notifications.every((n) => n.kind === 'ALERT' && n.sentAt === NOW), 'delivered, not retried as failed');
+    // (Without the marker the next run sends an SOS update: that is why the migration runs before the deploy.)
+    await assert.doesNotReject(runNotifyJob(store, bot, NOW + MIN), 'the job never crashes on a log write');
+  });
+
+  it('first alert gave up (Telegram down), then SOS: the contact still gets the SOS', async () => {
+    const inc = incident();
+    const { store } = fakeStore({ incidents: [inc] });
+    const down = fakeBot([111, 222]);
+    for (let i = 0; i < MAX_ATTEMPTS; i++) await runNotifyJob(store, down.bot, NOW + i * MIN);
+    inc.reasons = ['RETURN_OVERDUE', 'MANUAL_SOS'];
+    const up = fakeBot();
+    const r = await runNotifyJob(store, up.bot, NOW + 10 * MIN);
+    assert.equal(r.alertsSent, 2);
+    assert.match(up.sent[0].text!, /pressed SOS/);
+  });
+
   it('"back safe" goes only to contacts who got the alert, once', async () => {
     const { store, notifications } = fakeStore({ incidents: [incident()] });
     const { bot, sent } = fakeBot([222]); // Dana never got the alert

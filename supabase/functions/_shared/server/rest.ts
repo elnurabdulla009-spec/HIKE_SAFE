@@ -2,7 +2,7 @@
 // The service role bypasses RLS, so this code runs ONLY on the server (Edge Functions), never in the app.
 // Plain fetch, no SDK, so the same code runs in Deno and in Node tests.
 import type { LatLng, RiskReason } from '../domain/types.ts';
-import type { ConnectedContact, IncidentForNotify, NotificationRow, NotifyStore } from './notify.ts';
+import type { ConnectedContact, IncidentForNotify, NotificationKind, NotificationRow, NotifyStore } from './notify.ts';
 import type { LinkStore } from './webhook.ts';
 
 type FetchFn = typeof fetch;
@@ -102,7 +102,7 @@ export function postgrestNotifyStore(rest: Rest): NotifyStore {
       return rows.map((r): ConnectedContact => ({ id: r.id, name: r.name, telegramChatId: r.telegram_chat_id }));
     },
     async notifications(incidentId) {
-      const rows = await rest.get<{ incident_id: string; contact_id: string; kind: 'ALERT' | 'RESOLVED'; attempts: number; sent_at: string | null; last_error: string | null }>(
+      const rows = await rest.get<{ incident_id: string; contact_id: string; kind: NotificationKind; attempts: number; sent_at: string | null; last_error: string | null }>(
         `notifications?incident_id=eq.${id(incidentId)}&select=incident_id,contact_id,kind,attempts,sent_at,last_error`,
       );
       return rows.map((r): NotificationRow => ({
