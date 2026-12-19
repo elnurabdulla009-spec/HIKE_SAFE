@@ -1,6 +1,7 @@
 // The phone's copy of hikes (local first). Read when the server cannot be reached, so the
 // live screen — and its SOS / Call 112 buttons — opens even in the mountains without network.
 import type { LocalHikeRecord } from '../../domain/localFirst.ts';
+import type { Hike } from '../../domain/types.ts';
 import type { SqlDb } from './sqlDb.ts';
 
 export interface HikeStore {
@@ -48,9 +49,16 @@ export function createHikeStore(db: SqlDb): HikeStore {
     },
 
     async put(rec, now = Date.now()) {
-      // Rule 03 on the phone: a hike finished here never becomes ACTIVE again from a stale copy.
-      const finished = await db.getFirstAsync<{ n: number }>('SELECT 1 AS n FROM finish_requests WHERE hike_id = ?', [rec.hike.id]);
-      if (finished && rec.hike.status === 'ACTIVE') rec = { ...rec, hike: { ...rec.hike, status: 'COMPLETED' } };
+      // Rule 03 on the phone: a hike closed here never becomes ACTIVE again, whatever stale copy
+      // (a slow sync, an old server answer) tries to write it back.
+      if (rec.hike.status === 'ACTIVE') {
+        const closed = await db.getFirstAsync<{ status: string }>(
+          `SELECT status FROM local_hikes WHERE id = ? AND status <> 'ACTIVE'
+           UNION ALL SELECT 'COMPLETED' FROM finish_requests WHERE hike_id = ?`,
+          [rec.hike.id, rec.hike.id],
+        );
+        if (closed) rec = { ...rec, hike: { ...rec.hike, status: closed.status as Hike['status'] } };
+      }
       await db.runAsync(
         `INSERT INTO local_hikes (id, user_id, status, started_at, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, status = excluded.status,
@@ -68,9 +76,10 @@ export function createHikeStore(db: SqlDb): HikeStore {
     },
 
     async requestFinish(hikeId, at) {
+      // The request first: if the app dies right after, the server is still told and home still warns.
+      await db.runAsync('INSERT INTO finish_requests (hike_id, finished_at) VALUES (?, ?) ON CONFLICT DO NOTHING', [hikeId, at]);
       const rec = await this.get(hikeId);
       if (rec) await this.put({ ...rec, hike: { ...rec.hike, status: 'COMPLETED' } }, at);
-      await db.runAsync('INSERT INTO finish_requests (hike_id, finished_at) VALUES (?, ?) ON CONFLICT DO NOTHING', [hikeId, at]);
     },
 
     async pendingFinishes(userId) {

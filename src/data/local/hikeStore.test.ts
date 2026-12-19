@@ -82,6 +82,16 @@ describe('local hike store', () => {
     assert.deepEqual(await store.pendingFinishes('u1'), []);
   });
 
+  it('a closed hike stays closed even after its "back safe" reached the server (stale ACTIVE copy)', async () => {
+    const store = await setup();
+    await store.put(newRecord(hike('h1'), 'u1'));
+    await store.requestFinish('h1', T0);
+    await store.clearFinish('h1'); // the server got it
+    await store.put(newRecord(hike('h1'), 'u1')); // a slow sync writes its old ACTIVE copy
+    assert.equal((await store.get('h1'))?.hike.status, 'COMPLETED');
+    assert.equal(await store.active('u1'), null);
+  });
+
   it('retention: old fixes and old closed hikes go; active, SOS and unsent "back safe" stay', async () => {
     const db = nodeDb();
     await migrate(db);

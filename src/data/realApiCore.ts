@@ -519,7 +519,9 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
       // GPS fixes recorded on the phone → server (idempotent). Best effort: a failure keeps them for next time.
       await withTimeout(uploadFixes(db(), await p.pointSink(), hikeId, clock), SERVER_TIMEOUT).catch(() => {});
     }
-    rec = { ...(rec ?? newRecord(server!.hike, userId)), hike: server?.hike ?? rec!.hike };
+    // A hike closed on this phone stays closed (rule 03), even if the server has not heard yet.
+    const closedHere = rec !== null && rec.hike.status !== 'ACTIVE';
+    rec = { ...(rec ?? newRecord(server!.hike, userId)), hike: closedHere || !server ? rec!.hike : server.hike };
     const hike = rec.hike;
 
     const { samples: localSamples, unsyncedFixes, batteryLevel } = await phoneData(hikeId, now);
@@ -535,7 +537,8 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
     let online = server !== null;
     if (server) {
       try {
-        const written = await withTimeout(
+        // Closed hike: only read the server's incident, never open or raise one (rule 03).
+        const written = hike.status !== 'ACTIVE' ? server.incident : await withTimeout(
           writeIncident(hike, server.incident, incidentBase(rec, server.incident), evaluation, userId),
           SERVER_TIMEOUT,
         );
@@ -684,10 +687,13 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
       );
       const store = await p.hikeStore();
       const at = clock();
-      await store.requestFinish(hikeId, at);
-      await withTimeout(finishOnServer(hikeId, at), SERVER_TIMEOUT)
-        .then(() => store.clearFinish(hikeId))
-        .catch(() => { /* offline: pendingBackSafe() tells the home screen; sent later */ });
+      // In the hike's queue: no sync of this hike runs at the same time.
+      await serial(hikeId, async () => {
+        await store.requestFinish(hikeId, at);
+        await withTimeout(finishOnServer(hikeId, at), SERVER_TIMEOUT)
+          .then(() => store.clearFinish(hikeId))
+          .catch(() => { /* offline: pendingBackSafe() tells the home screen; sent later */ });
+      });
     },
 
     async pendingBackSafe() {

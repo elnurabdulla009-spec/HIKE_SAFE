@@ -115,6 +115,24 @@ do $$ begin
 end $$;
 reset role;
 
+-- ── GPS upload from the phone (src/data/pointUpload.ts): the same fix sent twice = one row, no error
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+set request.jwt.claim.role = 'authenticated';
+insert into public.location_points (id, hike_id, recorded_at, lat, lng, accuracy_m)
+  select '11111111-2222-3333-4444-555555555555', h.id, now(), 43.1, 77.0, 8 from public.hikes h limit 1
+  on conflict (id) do nothing;
+insert into public.location_points (id, hike_id, recorded_at, lat, lng, accuracy_m)
+  select '11111111-2222-3333-4444-555555555555', h.id, now(), 43.1, 77.0, 8 from public.hikes h limit 1
+  on conflict (id) do nothing;
+do $$ begin
+  if (select count(*) from public.location_points where id = '11111111-2222-3333-4444-555555555555') <> 1 then
+    raise exception 'FAIL: a repeated GPS upload must keep exactly one row';
+  end if;
+  raise notice 'PASS: repeated GPS upload is idempotent for the owner';
+end $$;
+reset role;
+
 -- ── GPS retention (migration 20261220000000): only the server deletes, and never active/open hikes
 set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';

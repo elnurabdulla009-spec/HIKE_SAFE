@@ -310,6 +310,23 @@ describe('real API without network (fake server)', () => {
     assert.deepEqual(await api.pendingBackSafe(), []);
   });
 
+  it('a sync still waiting on the server cannot reopen a hike finished meanwhile (no GPS restart)', async () => {
+    const { server, api } = await setup();
+    await api.getSession();
+    const hike = await api.startHike(plan());
+    server.mode = 'hang';
+    const slow = api.getLiveStatus(hike.id).catch(() => null); // a sync starts and hangs (times out)
+    server.mode = 'online';
+    await api.finishHike(hike.id);
+    await slow;
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(await api.getActiveHike(), null);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(await api.getActiveHike(), null);
+    assert.equal(server.tables.hikes[0].status, 'COMPLETED');
+    assert.equal(server.tables.incidents.length, 0, 'no incident opened for a closed hike');
+  });
+
   it('a real sign-out is not mistaken for "offline"', async () => {
     const { server, api } = await setup();
     await api.getSession();

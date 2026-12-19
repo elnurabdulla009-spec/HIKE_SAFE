@@ -266,8 +266,8 @@ In the mountains there is often no network. The live screen and its **SOS / Call
   (by the live screen, and about once a minute by the background GPS task, also with the screen off). Each fix
   keeps the id the phone gave it, so an upload that is repeated never creates duplicates. The live screen counts
   what the server does not have yet ("queued").
-- **"I'm back safe" without network** stops GPS and closes the hike on the phone at once. The server is told as
-  soon as it answers again (the last fixes first). Until then the home screen warns: the server does not know
+- **"I'm back safe" without network** stops GPS and closes the hike on the phone at once. The server is told the
+  next time the app is opened with network (the last fixes first). Until then the home screen warns: the server does not know
   yet, so the contact may still get an overdue alert; tell your contact yourself.
 
 **Test on a phone:** start a hike online, turn on airplane mode, close the app completely, open it again: the

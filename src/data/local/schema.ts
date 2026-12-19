@@ -41,7 +41,12 @@ const MIGRATIONS: string[] = [
   );
   `,
   // v3 — "I'm back safe" pressed without network: kept until the server closed the hike (rule 03).
+  // (sos_requests again, for a test build that ran an early v2 without it.)
   `
+  CREATE TABLE IF NOT EXISTS sos_requests (
+    hike_id      TEXT PRIMARY KEY,
+    requested_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS finish_requests (
     hike_id     TEXT PRIMARY KEY,
     finished_at INTEGER NOT NULL
