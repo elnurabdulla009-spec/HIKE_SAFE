@@ -1,7 +1,8 @@
 import { Redirect, router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { api, ApiError, type LiveStatus, type TrustedContact } from '../src/data/index.ts';
+import { api, ApiError, type LiveStatus, type Session, type TrustedContact } from '../src/data/index.ts';
+import { hikerName } from '../src/components/hikerName.ts';
 import { mockApi, mockControls } from '../src/data/mockApi.ts';
 import { clockTime } from '../src/domain/contactMessage.ts';
 import { Body, Button, Card, ErrorText, Screen, Title, colors } from '../src/components/ui.tsx';
@@ -37,12 +38,17 @@ export default function Live() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lost, setLost] = useState(false);
-  const [contacts, setContacts] = useState<TrustedContact[]>([]);
+  // null = could not load (offline, nothing cached) — not the same as "no contact has a phone".
+  const [contacts, setContacts] = useState<TrustedContact[] | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
   // After the hiker confirmed SOS: did the app manage to save it? (null = no SOS attempt yet)
   const [sosAttempt, setSosAttempt] = useState<{ saved: boolean } | null>(null);
 
   // Loaded once, while there is usually still network; the real API also keeps an offline copy.
-  useEffect(() => { api.listContacts().then(setContacts, () => {}); }, []);
+  useEffect(() => {
+    api.listContacts().then(setContacts, () => {});
+    api.getSession().then(setSession, () => {});
+  }, []);
 
   useEffect(() => {
     if (!id) return;
@@ -95,6 +101,7 @@ export default function Live() {
   const sosActive = ev.reasons.includes('MANUAL_SOS');
   const smsBody = (reason: SmsReason) => buildBackupSms({
     reason,
+    hikerName: hikerName(session),
     destination: hike.destination,
     plannedReturnAt: hike.plannedReturnAt,
     minutesLate: ev.minutesToReturn,

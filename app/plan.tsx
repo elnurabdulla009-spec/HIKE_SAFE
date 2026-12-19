@@ -1,7 +1,8 @@
 import { Redirect, router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { api, ApiError } from '../src/data/index.ts';
+import { mockApi } from '../src/data/mockApi.ts';
 import { fetchElevations } from '../src/data/openMeteo.ts';
 import { trailLabel, TRAILS } from '../src/data/trails.ts';
 import { profileOf, resampleRoute, smooth, type Profile } from '../src/domain/elevation.ts';
@@ -183,6 +184,8 @@ export default function Plan() {
       )}
       {estimate !== null && hours !== null && hours < estimate && <Body muted>{t.plan.tooShort}</Body>}
 
+      {/* Real app on Android: explain the "Allow all the time" step BEFORE the system asks. */}
+      {api !== mockApi && Platform.OS === 'android' && <Body muted>{t.tracking.permissionNote}</Body>}
       <ErrorText message={error} />
       <Button title={t.plan.startHike} busy={busy} onPress={start} />
 

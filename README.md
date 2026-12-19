@@ -60,6 +60,9 @@ src/i18n/                English / Russian / Kazakh texts (`useI18n()`)
 src/server/              Telegram webhook + notify job (copied into supabase/functions/_shared)
 src/components/map/      route map: one MapLibre page, iframe on web, WebView on iOS/Android
 src/lib/supabase.ts      backend client
+src/lib/locationTask.ts  background GPS task (expo-location + expo-task-manager), battery-aware
+src/data/local/          on-device SQLite: schema, GPS fixes (PointSink), tracking state + battery
+index.js                 entry: phone storage + background GPS task, then expo-router
 supabase/migrations/     database schema, RLS policies, triggers, overdue function
 supabase/tests/          database security tests (run on plain Postgres)
 ```
@@ -207,6 +210,44 @@ so it is never in Git or on a laptop. Keep using the same key: a phone installs 
   and notifications.
 - A new build installs over the old one. Uninstalling the app deletes the data stored on the phone.
 
+## Background GPS on the phone (stage 4)
+
+During a hike the app records GPS **with the screen off**. Android shows a permanent notification
+"HIKE SAFE is recording your hike" the whole time (required for a background location service, and honest:
+the hiker always sees it). Recording stops with "I'm back safe". Nobody is tracked outside a hike.
+
+- `index.js` (the app entry) defines the background task before anything renders: Android may start the app
+  without a screen just to deliver locations. `src/lib/locationTask.ts` stores every batch in the phone's
+  **SQLite** (`src/data/local/`), so the track survives app restarts and needs no internet.
+- `realApi` evaluates the risk from the fixes ON THE PHONE (local first), plus any the server already has.
+  The battery level the task saw feeds the risk engine (`LOW_BATTERY`).
+- **Battery-aware** (`src/domain/tracking.ts`, preliminary): a fix every 1 min; ≤ 40 % battery every 2 min;
+  ≤ 20 % every 3 min. Every interval stays far below the 10-min "GPS lost" threshold (unit-tested).
+  The profile is set when the hike starts and re-checked whenever the app is open.
+  There is no distance filter, so a resting hiker keeps getting fixes and is never "location unknown" just for resting.
+- Permissions: location "While using the app", then **"Allow all the time"** (Android opens Settings for it).
+  The plan screen explains this before Android asks. Without it the hike does not start (and nothing is created).
+- Expo Go cannot record in the background: there the app records only while it is open (for quick tests).
+  The web demo records nothing (`*.web.ts` stubs). Phones also keep the language and other settings across
+  restarts (`src/lib/nativeStorage.ts`, SQLite key/value store).
+- Not yet (stage 5): uploading the phone's fixes to Supabase, the offline queue for hikes/SOS/incidents,
+  and deleting old GPS points (retention). **Until then the live screen still needs the network to load the hike
+  and its incident**: recording works offline, but the screen (and its SOS buttons) can only show what it loaded
+  while online. Stage 5 makes the live screen work fully offline.
+
+### How to test it
+
+**Emulator with fake GPS** (Android Studio → Device Manager → a Pixel with Google Play): drag the APK onto the
+emulator window to install it. Start a hike, then in the emulator's **⋯ → Location → Routes** pick two points
+and press *Play route* (speed 1×). Press the power button (screen off) for 10 min, then open the app: the
+live map shows the route as a continuous line.
+
+**Real walk, 30 minutes** (the "Done" test): install the APK, start a hike, allow "all the time", lock the screen,
+put the phone in a pocket and walk 30 min. Open the app: the track on the live map must have no gaps
+longer than a few minutes, and the GPS state must be "GPS signal OK". Note the battery level before and after.
+Xiaomi / Redmi / Huawei / Samsung phones may kill background apps: Settings → Apps → HIKE SAFE → Battery →
+**No restrictions** (and on Xiaomi also *Autostart*). Write down which phones needed this.
+
 ## Testing the database rules
 
 The database rules can be tested on any local PostgreSQL 15+ (no Supabase needed):
@@ -298,8 +339,8 @@ The same SMS button appears on the live screen as a backup when the hiker is lat
 The text (`src/domain/emergency.ts`, unit-tested, EN/RU/KK, in the app's language) is written in the first person,
 because it is sent from the hiker's own phone:
 
-> HIKE SAFE SOS: I need help. Hike: Kok-Zhailau. Planned return 15:00. Last known position at 13:40 (±12 m):
-> https://www.openstreetmap.org/?mlat=… Call me. If I do not answer, call 112.
+> HIKE SAFE SOS from Elnur: I need help. Hike: Kok-Zhailau. Planned return 15:00. Last known position at 13:40 (±12 m):
+> https://maps.google.com/?q=43.15751,77.05872 Call me. If I do not answer, call 112.
 
 The contact list is kept on the phone (last list seen online), so the numbers are there without network.
 

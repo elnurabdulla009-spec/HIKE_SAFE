@@ -1,9 +1,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Real backend: Supabase (Auth + Postgres with Row Level Security).
 //
-// Stage 2 scope: sign-in, contacts, hikes, live status from server data, SOS.
-// Stage 3 will add: background GPS → local SQLite → offline sync queue,
-//                   so getLiveStatus will read local data and work offline.
+// Sign-in, contacts, hikes, incidents and SOS on the server.
+// GPS (stage 4): background task → local SQLite. Risk is evaluated from the fixes stored
+// ON THE PHONE (local first), merged with any the server already has.
+// Next (stage 5): upload unsynced fixes + offline queue for hikes, SOS and incidents.
 //
 // Security notes:
 // - The anon/publishable key is public by design; RLS decides which rows a user sees.
@@ -13,6 +14,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { uuidv4 } from '../lib/uuid.ts';
 import { applyEvaluation } from '../domain/incident.ts';
 import { evaluateRisk, usableSamples } from '../domain/risk.ts';
+import { sanitizeSamples } from '../domain/tracking.ts';
 import type {
   Hike,
   HikeStatus,
@@ -22,7 +24,10 @@ import type {
   RiskLevel,
   RiskReason,
 } from '../domain/types.ts';
+import { ensureTracking, requestTrackingPermissions, startTracking, stopTracking } from '../lib/locationTask';
 import { getSupabase } from '../lib/supabase.ts';
+import { getLocalDb, getPointSink } from './local/db';
+import { getBattery } from './local/trackingState.ts';
 import {
   ApiError,
   type HikePlan,
@@ -38,6 +43,8 @@ const E164 = /^\+[1-9]\d{7,14}$/;
 const EMAIL = /^\S+@\S+\.\S+$/;
 const POLL_MS = 15_000;
 const SAMPLE_WINDOW_MS = 6 * 60 * 60_000; // last 6 hours of GPS is enough for the engine
+/** An older battery reading says nothing about now. */
+const BATTERY_MAX_AGE_MS = 60 * 60_000;
 
 // ── Row shapes (what Postgres returns) ──────────────────────────────────────
 interface HikeRow {
@@ -181,7 +188,7 @@ export function createRealApi(): HikeSafeApi {
     return rows.map(toSample);
   }
 
-  async function getActiveHike(): Promise<Hike | null> {
+  async function fetchActiveHike(): Promise<Hike | null> {
     await requireUserId();
     const row = check(
       await db()
@@ -196,16 +203,46 @@ export function createRealApi(): HikeSafeApi {
     return row ? toHike(row) : null;
   }
 
+  /** Active hike for the screens. Also restarts GPS if the OS stopped it (reboot, update...). */
+  async function getActiveHike(): Promise<Hike | null> {
+    const hike = await fetchActiveHike();
+    if (hike) {
+      await ensureTracking(hike.id).catch((e) =>
+        console.warn('[gps] could not resume tracking:', e instanceof Error ? e.message : e),
+      );
+    }
+    return hike;
+  }
+
+  /** Battery level the GPS task last saw (0..1), if it is recent. Feeds LOW_BATTERY. */
+  async function recentBattery(now: number): Promise<number | null> {
+    const b = await getBattery(await getLocalDb()).catch(() => null);
+    return b && now - b.at <= BATTERY_MAX_AGE_MS ? b.level : null;
+  }
+
   /** Evaluates risk and writes the (single) incident back if it was created or changed. */
   async function syncStatus(hikeId: string, opts: { sos?: boolean } = {}): Promise<LiveStatus> {
     const userId = await requireUserId();
     const now = Date.now();
     const hike = await fetchHike(hikeId);
-    const [samples, currentRow] = await Promise.all([fetchSamples(hikeId, now), fetchIncident(hikeId)]);
+    // LOCAL FIRST: the phone's own fixes, plus any the server has (e.g. after a reinstall).
+    const sink = await getPointSink();
+    const [localSamples, serverSamples, queuedEvents, currentRow, batteryLevel] = await Promise.all([
+      sink.recent(hikeId, now - SAMPLE_WINDOW_MS),
+      fetchSamples(hikeId, now).catch(() => []),
+      sink.unsyncedCount(hikeId),
+      fetchIncident(hikeId),
+      recentBattery(now),
+    ]);
+    const samples = sanitizeSamples([...localSamples, ...serverSamples], now);
     const current = currentRow ? toIncident(currentRow) : null;
 
+    if (hike.status === 'ACTIVE') {
+      await ensureTracking(hike.id).catch(() => { /* the live screen shows the GPS state honestly */ });
+    }
+
     const sosActive = opts.sos === true || (current?.status === 'OPEN' && current.reasons.includes('MANUAL_SOS'));
-    const evaluation = evaluateRisk({ now, hike, samples, batteryLevel: null, sosActive });
+    const evaluation = evaluateRisk({ now, hike, samples, batteryLevel, sosActive });
     const next = applyEvaluation(hike, current, evaluation, () => uuidv4());
 
     let incident = current;
@@ -245,8 +282,8 @@ export function createRealApi(): HikeSafeApi {
       hike,
       evaluation,
       incident,
-      network: 'ONLINE', // stage 3: real connectivity detection + offline queue
-      queuedEvents: 0,
+      network: 'ONLINE', // stage 5: real connectivity detection + offline queue
+      queuedEvents, // honest: fixes stored on the phone that the server has not got yet
       lastFixAt: track.at(-1)?.timestamp ?? null,
       track,
     };
@@ -332,7 +369,9 @@ export function createRealApi(): HikeSafeApi {
 
       const { count } = await db().from('trusted_contacts').select('id', { count: 'exact', head: true });
       if (!count) throw new ApiError('NO_CONTACT', 'Add a trusted contact first.');
-      if (await getActiveHike()) throw new ApiError('HIKE_ALREADY_ACTIVE', 'Finish your current hike first.');
+      if (await fetchActiveHike()) throw new ApiError('HIKE_ALREADY_ACTIVE', 'Finish your current hike first.');
+      // Ask for GPS BEFORE creating the hike: no hike on the server that nobody can record.
+      await requestTrackingPermissions();
 
       const row = check(
         await db()
@@ -350,11 +389,24 @@ export function createRealApi(): HikeSafeApi {
           .single(),
         'Start hike',
       ) as HikeRow;
+
+      try {
+        await startTracking(row.id);
+      } catch (e) {
+        // A hike we cannot record must not look ACTIVE (the server would escalate it later).
+        await stopTracking().catch(() => {});
+        await db().from('hikes').update({ status: 'CANCELLED' }).eq('id', row.id).eq('status', 'ACTIVE');
+        throw e;
+      }
       return toHike(row);
     },
 
     async finishHike(hikeId) {
       await requireUserId();
+      // Stop GPS FIRST and locally: tracking must end even if the network call below fails.
+      await stopTracking().catch((e) =>
+        console.warn('[gps] could not stop tracking:', e instanceof Error ? e.message : e),
+      );
       const now = new Date().toISOString();
       check(
         await db().from('hikes').update({ status: 'COMPLETED', completed_at: now }).eq('id', hikeId).eq('status', 'ACTIVE'),

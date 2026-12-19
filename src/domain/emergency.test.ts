@@ -16,6 +16,7 @@ const T0 = Date.UTC(2026, 11, 20, 12, 0);
 const fmt = (ms: number) => `${new Date(ms).getUTCHours()}:${String(new Date(ms).getUTCMinutes()).padStart(2, '0')}`;
 const base: BackupSmsInput = {
   reason: 'SOS',
+  hikerName: null,
   destination: 'Kok-Zhailau',
   plannedReturnAt: T0 + 3 * 3600_000, // 15:00
   minutesLate: 0,
@@ -47,9 +48,16 @@ describe('backup SMS text', () => {
     assert.equal(
       buildBackupSms(base),
       'HIKE SAFE SOS: I need help. Hike: Kok-Zhailau. Planned return 15:00. ' +
-        'Last known position at 13:40 (±12 m): https://www.openstreetmap.org/?mlat=43.15751&mlon=77.05872#map=15/43.15751/77.05872 ' +
+        'Last known position at 13:40 (±12 m): https://maps.google.com/?q=43.15751,77.05872 ' +
         'Call me. If I do not answer, call 112.',
     );
+  });
+
+  it('says who is writing when the name is known (EN/RU/KK)', () => {
+    assert.match(buildBackupSms({ ...base, hikerName: 'Elnur' }), /^HIKE SAFE SOS from Elnur: I need help\./);
+    assert.match(buildBackupSms({ ...base, hikerName: 'Elnur', lang: 'ru' }), /^HIKE SAFE SOS от Elnur: мне нужна помощь\./);
+    assert.match(buildBackupSms({ ...base, hikerName: 'Elnur', lang: 'kk', reason: 'LATE', minutesLate: 5 }), /^HIKE SAFE, Elnur: мен кешігіп жатырмын\./);
+    assert.match(buildBackupSms({ ...base, hikerName: '  ' }), /^HIKE SAFE SOS: I need help\./, 'blank name = no name');
   });
 
   it('late: says how late', () => {
@@ -67,7 +75,7 @@ describe('backup SMS text', () => {
   it('RULE 01: without any fix the position is unknown, never "stopped"', () => {
     for (const lang of ['en', 'ru', 'kk'] as EmergencyLang[]) {
       const text = buildBackupSms({ ...base, lang, lastFix: null });
-      assert.doesNotMatch(text, /openstreetmap/);
+      assert.doesNotMatch(text, /maps\.google/);
       assert.doesNotMatch(text, /stopped|not moving|остановил|не двига|тоқта/i);
     }
     assert.match(buildBackupSms({ ...base, lastFix: null }), /Position unknown \(no GPS fix\)\./);
@@ -92,7 +100,7 @@ describe('backup SMS text', () => {
   });
 
   it('stays short: at most 5 Cyrillic SMS segments', () => {
-    const longest = buildBackupSms({ ...base, lang: 'kk', reason: 'OFFLINE', minutesLate: 125, destination: 'Big Almaty Lake (BAO)' });
+    const longest = buildBackupSms({ ...base, hikerName: 'Abdullaelnur009', lang: 'kk', reason: 'OFFLINE', minutesLate: 125, destination: 'Big Almaty Lake (BAO)' });
     assert.ok(longest.length <= 5 * 67, `${longest.length} characters`);
   });
 });

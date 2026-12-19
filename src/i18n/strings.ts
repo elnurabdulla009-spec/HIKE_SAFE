@@ -255,6 +255,11 @@ const en = {
     reset: 'Reset the world',
     sosNote: 'SOS is not simulated: hold the SOS button on the hike screen, like a real hiker would.',
   },
+  tracking: {
+    notificationTitle: 'HIKE SAFE is recording your hike',
+    notificationBody: "GPS is saved on this phone, also without internet. It stops when you tap \"I'm back safe\".",
+    permissionNote: 'Android will ask for location. Choose "Allow all the time" (in Settings if needed), so the hike is recorded while the screen is off. Only during a hike.',
+  },
   emergency: {
     title: 'Get help now',
     call112: 'Call 112',
@@ -265,6 +270,7 @@ const en = {
     smsNote: 'An SMS needs only mobile signal, no internet. You tap Send yourself; HIKE SAFE cannot see if it was sent.',
     backupTitle: 'Backup: send your contact an SMS.',
     noPhone: 'Your contact has no phone number saved. Add it on the "Trusted contact" screen.',
+    contactsUnavailable: 'Could not load your contacts (no network). Call 112, or dial your contact yourself.',
     openFailed: (phone: string) => `Could not open the phone app. Dial ${phone} yourself.`,
     sosNotSaved: 'Could not reach the HIKE SAFE server: your contact has NOT been told by the app. Call or SMS them now.',
   },
@@ -521,6 +527,11 @@ const ru: Strings = {
     reset: 'Сбросить мир',
     sosNote: 'SOS не симулируется: удерживайте кнопку SOS на экране похода, как настоящий турист.',
   },
+  tracking: {
+    notificationTitle: 'HIKE SAFE записывает поход',
+    notificationBody: 'GPS сохраняется в телефоне, даже без интернета. Запись остановится, когда вы нажмёте «Я вернулся(ась)».',
+    permissionNote: 'Android спросит доступ к геолокации. Выберите «Разрешить всегда» (при необходимости в Настройках), чтобы поход записывался с выключенным экраном. Только во время похода.',
+  },
   emergency: {
     title: 'Помощь сейчас',
     call112: 'Позвонить 112',
@@ -531,6 +542,7 @@ const ru: Strings = {
     smsNote: 'Для SMS нужна только мобильная связь, без интернета. «Отправить» нажимаете вы сами; HIKE SAFE не видит, ушло ли сообщение.',
     backupTitle: 'Запасной способ: отправьте контакту SMS.',
     noPhone: 'У контакта нет номера телефона. Добавьте его на экране «Доверенный контакт».',
+    contactsUnavailable: 'Не удалось загрузить контакты (нет сети). Позвоните в 112 или наберите контакт сами.',
     openFailed: (phone) => `Не удалось открыть приложение телефона. Наберите ${phone} сами.`,
     sosNotSaved: 'Сервер HIKE SAFE недоступен: приложение НЕ сообщило вашему контакту. Позвоните или напишите SMS сейчас.',
   },
@@ -548,6 +560,8 @@ const ru: Strings = {
     'This hike is already closed.': 'Этот поход уже завершён.',
     'Could not send the code. Try again in a minute.': 'Не удалось отправить код. Попробуйте через минуту.',
     'Wrong or expired code.': 'Неверный или просроченный код.',
+    'HIKE SAFE needs location access to record your hike.': 'HIKE SAFE нужен доступ к геолокации, чтобы записывать поход.',
+    'Allow location "Always" so your hike is recorded while the screen is off.': 'Разрешите геолокацию «Всегда», чтобы поход записывался с выключенным экраном.',
   },
 };
 
@@ -799,6 +813,11 @@ const kk: Strings = {
     reset: 'Әлемді тазарту',
     sosNote: 'SOS симуляцияланбайды: жорық экранындағы SOS батырмасын нағыз саяхатшыдай басып тұрыңыз.',
   },
+  tracking: {
+    notificationTitle: 'HIKE SAFE жорығыңызды жазып жатыр',
+    notificationBody: 'GPS телефонда сақталады, интернетсіз де. «Аман оралдым» басқанда жазу тоқтайды.',
+    permissionNote: 'Android геолокацияға рұқсат сұрайды. Экран өшіп тұрса да жорық жазылуы үшін «Әрқашан рұқсат ету» таңдаңыз (керек болса, Баптауларда). Тек жорық кезінде.',
+  },
   emergency: {
     title: 'Қазір көмек шақыру',
     call112: '112-ге қоңырау',
@@ -809,6 +828,7 @@ const kk: Strings = {
     smsNote: 'SMS үшін интернет керек емес, ұялы байланыс жеткілікті. «Жіберу» батырмасын өзіңіз басасыз; HIKE SAFE хаттың кеткенін көрмейді.',
     backupTitle: 'Қосалқы жол: сенімді адамыңызға SMS жіберіңіз.',
     noPhone: 'Сенімді адамның телефон нөмірі сақталмаған. Оны «Сенімді адам» экранында қосыңыз.',
+    contactsUnavailable: 'Байланыстарды жүктеу мүмкін болмады (желі жоқ). 112-ге қоңырау шалыңыз немесе нөмірді өзіңіз теріңіз.',
     openFailed: (phone) => `Телефон қолданбасы ашылмады. ${phone} нөмірін өзіңіз теріңіз.`,
     sosNotSaved: 'HIKE SAFE серверіне қосылу мүмкін болмады: қосымша сенімді адамыңызға ХАБАРЛАМАДЫ. Қазір қоңырау шалыңыз немесе SMS жіберіңіз.',
   },
@@ -826,6 +846,8 @@ const kk: Strings = {
     'This hike is already closed.': 'Бұл жорық аяқталған.',
     'Could not send the code. Try again in a minute.': 'Кодты жіберу мүмкін болмады. Бір минуттан кейін қайталаңыз.',
     'Wrong or expired code.': 'Код қате немесе мерзімі өтіп кеткен.',
+    'HIKE SAFE needs location access to record your hike.': 'Жорықты жазу үшін HIKE SAFE-ке геолокацияға рұқсат керек.',
+    'Allow location "Always" so your hike is recorded while the screen is off.': 'Экран өшіп тұрса да жорық жазылуы үшін геолокацияға «Әрқашан» рұқсат беріңіз.',
   },
 };
 
