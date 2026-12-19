@@ -163,6 +163,50 @@ Sign in with a real email, enter the code from the email, add a trusted contact,
 In Supabase **Table Editor**, `trusted_contacts` and `hikes` now have rows with your `user_id`.
 Row Level Security means a second account sees none of them (checked automatically by `supabase/tests/rls_test.sql`).
 
+## Android app (APK) with EAS Build (stage 3)
+
+The phone app is an APK file built in Expo's cloud (free tier, no Android Studio needed). It uses the **real**
+backend (`EXPO_PUBLIC_API=real` in the `preview` profile of `eas.json`). The web demo stays on the mock.
+
+The app can never call or text by itself: `app.json` blocks `CALL_PHONE`, `SEND_SMS`, `READ_SMS`, `READ_CONTACTS`
+and other permissions it does not need. It asks only for location (and notifications for the tracking notice).
+
+### Once (project owner)
+
+1. Create a free account at <https://expo.dev/signup>.
+2. In the project folder:
+   ```bash
+   npx eas-cli@latest login
+   ```
+   ```bash
+   npx eas-cli@latest init
+   ```
+   `init` adds the project id to `app.json` (`extra.eas.projectId`). That id is not a secret: commit it.
+3. expo.dev → the `hike-safe` project → **Environment variables** → add for the **preview** environment
+   (visibility *Plain text*; both are public by design, RLS protects the data):
+   `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, and later `EXPO_PUBLIC_TELEGRAM_BOT`.
+   Never add the service_role key, SMTP or bot passwords here.
+
+### Build
+
+```bash
+npx eas-cli@latest build --platform android --profile preview
+```
+
+The first time it asks *Generate a new Android Keystore?* → **Yes**. Expo keeps the signing key on its servers,
+so it is never in Git or on a laptop. Keep using the same key: a phone installs an update over the old app
+(and keeps its data) only when both are signed with the same key. The build takes about 10–30 min (free queue).
+
+### Install and share
+
+- The build page on expo.dev has an **Install** button and a QR code. Open it on the Android phone, download the
+  `.apk`, allow *Install unknown apps* for the browser when Android asks, then **Install**. If Play Protect says
+  "unrecognised developer", choose **More details → Install anyway** (our APK is not in the Play Store).
+- To share with teammates, send them the build page link or the `.apk` file itself (e.g. in Telegram).
+- On the first start allow location ("While using the app"; for screen-off tracking later: "Allow all the time")
+  and notifications.
+- A new build installs over the old one. Uninstalling the app deletes the data stored on the phone.
+
 ## Testing the database rules
 
 The database rules can be tested on any local PostgreSQL 15+ (no Supabase needed):
