@@ -1,6 +1,7 @@
 // Opens the on-device database once (lazy) and runs migrations.
 // Used by both the background task and the real API, so both see the same data.
 import { openDatabaseAsync } from 'expo-sqlite';
+import { createHikeStore, type HikeStore } from './hikeStore.ts';
 import { createSqlitePointSink, type PointSink } from './pointSink.ts';
 import { migrate } from './schema.ts';
 import type { SqlDb } from './sqlDb.ts';
@@ -24,4 +25,8 @@ export function getLocalDb(): Promise<SqlDb> {
 
 export async function getPointSink(): Promise<PointSink> {
   return createSqlitePointSink(await getLocalDb());
+}
+
+export async function getHikeStore(): Promise<HikeStore> {
+  return createHikeStore(await getLocalDb());
 }

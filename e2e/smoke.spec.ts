@@ -156,7 +156,9 @@ test('full demo journey: welcome → sign in → contact → plan → live → s
   await expect(page.getByText('Send SOS to your trusted contact now?')).toBeVisible();
   await expect(page.getByText("HIKE SAFE does not call 112 for you. After SOS you get buttons that open your phone's dialer.")).toBeVisible();
   await button(page, 'Yes, send SOS').click();
-  await expect(page.getByText(/SOS is active/)).toBeVisible();
+  // Still offline (step 7): the SOS is saved on the phone and honestly NOT sent yet (rule 4)
+  await expect(page.getByText(/^SOS is saved on this phone\. No network/)).toBeVisible();
+  await expect(page.getByText(/SOS is active/)).toHaveCount(0);
   await expect(page.getByText('Contact notified.')).toHaveCount(0);
   // Saved first, THEN the three big buttons. They only open the dialer / Messages (never pressed here).
   await expect(button(page, 'Call 112')).toBeVisible();
@@ -168,7 +170,15 @@ test('full demo journey: welcome → sign in → contact → plan → live → s
   // 10. Reload (F5) mid-hike: the hike, SOS and the simulated world are still there
   await page.reload();
   await expect(page.getByText('Big Almaty Lake', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^SOS is saved on this phone/)).toBeVisible();
+  await expect(button(page, 'Call 112')).toBeVisible();
+
+  // 10b. Network back: the queued SOS goes to the server; the SOS buttons stay
+  await button(page, 'Simulator').click();
+  await page.getByRole('radio', { name: 'Network', exact: true }).click();
+  await page.goBack();
   await expect(page.getByText(/SOS is active/)).toBeVisible();
+  await expect(page.getByText(/^SOS is saved on this phone/)).toHaveCount(0);
   await expect(button(page, 'Call 112')).toBeVisible();
   await expect(page.getByText(/^Location unknown · GPS signal lost/)).toBeVisible();
 

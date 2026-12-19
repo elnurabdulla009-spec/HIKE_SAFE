@@ -61,7 +61,8 @@ src/server/              Telegram webhook + notify job (copied into supabase/fun
 src/components/map/      route map: one MapLibre page, iframe on web, WebView on iOS/Android
 src/lib/supabase.ts      backend client
 src/lib/locationTask.ts  background GPS task (expo-location + expo-task-manager), battery-aware
-src/data/local/          on-device SQLite: schema, GPS fixes (PointSink), tracking state + battery
+src/data/local/          on-device SQLite: schema, GPS fixes, local hikes + SOS requests, tracking state
+src/data/realApiCore.ts  real backend logic (local first), no Expo imports, tested in node; realApi.ts wires it
 index.js                 entry: phone storage + background GPS task, then expo-router
 supabase/migrations/     database schema, RLS policies, triggers, overdue function
 supabase/tests/          database security tests (run on plain Postgres)
@@ -230,10 +231,8 @@ the hiker always sees it). Recording stops with "I'm back safe". Nobody is track
 - Expo Go cannot record in the background: there the app records only while it is open (for quick tests).
   The web demo records nothing (`*.web.ts` stubs). Phones also keep the language and other settings across
   restarts (`src/lib/nativeStorage.ts`, SQLite key/value store).
-- Not yet (stage 5): uploading the phone's fixes to Supabase, the offline queue for hikes/SOS/incidents,
-  and deleting old GPS points (retention). **Until then the live screen still needs the network to load the hike
-  and its incident**: recording works offline, but the screen (and its SOS buttons) can only show what it loaded
-  while online. Stage 5 makes the live screen work fully offline.
+- Not yet: uploading the phone's fixes to Supabase, "I'm back safe" without network, and deleting old GPS
+  points (retention). See "Without network (stage 5)".
 
 ### How to test it
 
@@ -247,6 +246,26 @@ put the phone in a pocket and walk 30 min. Open the app: the track on the live m
 longer than a few minutes, and the GPS state must be "GPS signal OK". Note the battery level before and after.
 Xiaomi / Redmi / Huawei / Samsung phones may kill background apps: Settings → Apps → HIKE SAFE → Battery →
 **No restrictions** (and on Xiaomi also *Autostart*). Write down which phones needed this.
+
+## Without network (stage 5)
+
+In the mountains there is often no network. The live screen and its **SOS / Call 112 / SMS** buttons must still open.
+
+- Every hike is also kept on the phone (SQLite `local_hikes`). The home and live screens show the phone's copy
+  **at once**, then ask the server (at most 8 s per attempt). Without an answer the screen says it is offline.
+- **SOS without network** is stored on the phone first (its own table `sos_requests`, one atomic write, so a slow
+  refresh can never erase it). The screen says "SOS is saved on this phone … your contact has NOT been told yet"
+  and still shows Call 112 / Call / SMS. When the server answers again, the SOS is uploaded with the same
+  incident id (never a second incident) and the request is deleted only once the server has it.
+- Offline after the 1-hour sign-in token expired, the app still opens: it remembers who was signed in on this
+  phone. Server requests still need a valid token (RLS), and nothing is concluded from the server then.
+- The rules are pure TypeScript (`src/domain/localFirst.ts`); the whole real-backend logic
+  (`src/data/realApiCore.ts`, no Expo imports) is tested in node against a fake server that is online,
+  offline or hanging (`realApiCore.test.ts`). `realApi.ts` only wires the phone's parts.
+
+**Test on a phone:** start a hike online, turn on airplane mode, close the app completely, open it again: the
+live screen appears within a few seconds. Hold SOS 3 s → confirm → "saved on this phone", three buttons.
+Turn airplane mode off: within about a minute the screen says SOS is active (sent to the server).
 
 ## Testing the database rules
 

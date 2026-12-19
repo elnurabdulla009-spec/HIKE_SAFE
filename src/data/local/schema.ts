@@ -21,6 +21,25 @@ const MIGRATIONS: string[] = [
     value TEXT NOT NULL
   );
   `,
+  // v2 — local copy of each hike (+ pending SOS and last known incident), so the live screen and
+  // its SOS buttons work without network. One JSON record per hike (src/domain/localFirst.ts).
+  `
+  CREATE TABLE IF NOT EXISTS local_hikes (
+    id          TEXT PRIMARY KEY,      -- the hike id (same as on the server)
+    user_id     TEXT NOT NULL,
+    status      TEXT NOT NULL,         -- ACTIVE | COMPLETED | CANCELLED (copy of data.hike.status)
+    started_at  INTEGER NOT NULL,
+    data        TEXT NOT NULL,         -- JSON LocalHikeRecord
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS lh_user_status ON local_hikes (user_id, status, started_at);
+  -- A confirmed SOS, in its own row: one atomic INSERT, never overwritten by a status refresh
+  -- that read the hike before the SOS. Deleted only when the server has MANUAL_SOS.
+  CREATE TABLE IF NOT EXISTS sos_requests (
+    hike_id      TEXT PRIMARY KEY,
+    requested_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

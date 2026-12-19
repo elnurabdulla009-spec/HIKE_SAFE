@@ -52,6 +52,11 @@ export interface LiveStatus {
   network: NetworkState;
   /** Events stored on the phone, not yet on the server. */
   queuedEvents: number;
+  /**
+   * SOS was confirmed on this phone but the server does not have it yet (no network).
+   * The screen must say so: the contact has NOT been told by the app (rule 04).
+   */
+  sosPending: boolean;
   /** Epoch ms of the last usable GPS fix, or null. */
   lastFixAt: number | null;
   /**
