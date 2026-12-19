@@ -57,6 +57,8 @@ class Query {
 
   select(_cols?: string, opts?: { head?: boolean }) { if (opts?.head) this.head = true; return this; }
   insert(v: Row) { this.op = 'insert'; this.values = v; return this; }
+  private many: Row[] | null = null;
+  upsert(v: Row[], o: { ignoreDuplicates?: boolean }) { assert.equal(o.ignoreDuplicates, true); this.op = 'insert'; this.many = v; return this; }
   update(v: Row) { this.op = 'update'; this.values = v; return this; }
   delete() { this.op = 'delete'; return this; }
   eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
@@ -80,6 +82,10 @@ class Query {
     const visible = this.server.auth === 'ok' ? rows : [];
     const match = (r: Row) => this.filters.every((f) => f(r));
     let out: Row[];
+    if (this.op === 'insert' && this.many) {
+      for (const r of this.many) if (!rows.some((x) => x.id === r.id)) rows.push({ ...r, user_id: this.server.user.id });
+      return { data: null, error: null };
+    }
     if (this.op === 'insert') {
       const row = { ...this.values } as Row;
       if (this.table === 'incidents') {
@@ -266,6 +272,42 @@ describe('real API without network (fake server)', () => {
     assert.equal((await api.getActiveHike())?.id, hike.id);
     server.auth = 'ok';
     assert.equal((await api.getActiveHike())?.id, hike.id);
+  });
+
+  it('GPS fixes recorded offline reach the server once the network is back, exactly once', async () => {
+    const { server, api, addFix } = await setup();
+    await api.getSession();
+    const hike = await api.startHike(plan());
+    server.mode = 'offline';
+    await addFix(hike.id);
+    const offline = await waitFor(api, hike.id, (s) => s.network === 'OFFLINE');
+    assert.equal(offline.queuedEvents, 1, 'one fix waits on the phone');
+    assert.equal(server.tables.location_points.length, 0);
+    server.mode = 'online';
+    const online = await waitFor(api, hike.id, (s) => s.network === 'ONLINE' && s.queuedEvents === 0);
+    assert.equal(server.tables.location_points.length, 1);
+    assert.equal(online.lastFixAt !== null, true);
+    await waitFor(api, hike.id, (s) => s.network === 'ONLINE');
+    assert.equal(server.tables.location_points.length, 1, 'never twice');
+  });
+
+  it('"I\'m back safe" without network: closed at once, the server is told later, never re-opened', async () => {
+    const { server, api, addFix } = await setup();
+    await api.getSession();
+    const hike = await api.startHike(plan());
+    server.mode = 'offline';
+    await addFix(hike.id);
+    await api.finishHike(hike.id); // does not throw offline
+    assert.equal(await api.getActiveHike(), null, 'home shows no active hike');
+    assert.equal((await api.pendingBackSafe()).length, 1, 'home warns: the server does not know yet');
+    assert.equal(server.tables.hikes[0].status, 'ACTIVE');
+
+    server.mode = 'online';
+    assert.equal(await api.getActiveHike(), null, 'the server copy (still ACTIVE) never reopens it');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(server.tables.hikes[0].status, 'COMPLETED');
+    assert.equal(server.tables.location_points.length, 1, 'the last fixes went first');
+    assert.deepEqual(await api.pendingBackSafe(), []);
   });
 
   it('a real sign-out is not mistaken for "offline"', async () => {

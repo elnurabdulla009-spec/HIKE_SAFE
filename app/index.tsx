@@ -16,6 +16,7 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [contacts, setContacts] = useState<TrustedContact[]>([]);
   const [past, setPast] = useState<Hike[]>([]);
+  const [unsent, setUnsent] = useState<{ hikeId: string; destination: string }[]>([]);
   const [goTo, setGoTo] = useState<Href | null>(null);
 
   useFocusEffect(
@@ -26,8 +27,8 @@ export default function Home() {
         if (!session) { if (alive) setGoTo('/welcome'); return; }
         const active = await api.getActiveHike();
         if (active) { if (alive) setGoTo({ pathname: '/live', params: { id: active.id } }); return; }
-        const [c, p] = await Promise.all([api.listContacts(), api.listPastHikes()]);
-        if (alive) { setContacts(c); setPast(p); setLoading(false); }
+        const [c, p, u] = await Promise.all([api.listContacts(), api.listPastHikes(), api.pendingBackSafe().catch(() => [])]);
+        if (alive) { setContacts(c); setPast(p); setUnsent(u); setLoading(false); }
       })();
       return () => { alive = false; };
     }, []),
@@ -44,6 +45,10 @@ export default function Home() {
   return (
     <Screen>
       <Title>{t.home.title}</Title>
+
+      {unsent.map((u) => (
+        <Card key={u.hikeId} tone="warn"><Body>{t.home.backSafePending(u.destination)}</Body></Card>
+      ))}
 
       <Card tone={hasContact ? 'ok' : 'warn'}>
         <Body>{hasContact ? t.home.contactOk(contacts.map((c) => c.name).join(', ')) : t.home.contactMissing}</Body>

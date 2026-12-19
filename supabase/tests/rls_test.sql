@@ -115,4 +115,41 @@ do $$ begin
 end $$;
 reset role;
 
+-- ── GPS retention (migration 20261220000000): only the server deletes, and never active/open hikes
+set role authenticated;
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+set request.jwt.claim.role = 'authenticated';
+select pg_temp.expect_fail($$select public.purge_old_location_points()$$, 'user calling GPS retention');
+reset role;
+do $$
+declare
+  active_hike uuid; closed_hike uuid; open_inc_hike uuid; uid uuid := '00000000-0000-0000-0000-00000000000a';
+  n bigint;
+begin
+  insert into public.hikes (id, user_id, destination, started_at, planned_return_at, status)
+    values (gen_random_uuid(), uid, 'Old active', now() - interval '41 days', now() - interval '40 days', 'ACTIVE') returning id into active_hike;
+  insert into public.hikes (id, user_id, destination, started_at, planned_return_at, status, completed_at)
+    values (gen_random_uuid(), uid, 'Old closed', now() - interval '41 days', now() - interval '40 days', 'COMPLETED', now() - interval '40 days') returning id into closed_hike;
+  -- The phone finished the hike while the server could not close the incident (e.g. offline).
+  insert into public.hikes (id, user_id, destination, started_at, planned_return_at, status)
+    values (gen_random_uuid(), uid, 'Old with open incident', now() - interval '41 days', now() - interval '40 days', 'ACTIVE') returning id into open_inc_hike;
+  insert into public.incidents (id, hike_id, user_id, source, peak_level, peak_score)
+    values (gen_random_uuid(), open_inc_hike, uid, 'DEVICE', 'HIGH', 70);
+  update public.hikes set status = 'COMPLETED', completed_at = now() - interval '40 days' where id = open_inc_hike;
+  insert into public.location_points (id, hike_id, user_id, recorded_at, lat, lng) values
+    (gen_random_uuid(), active_hike,   uid, now() - interval '40 days', 43.1, 77.0),
+    (gen_random_uuid(), closed_hike,   uid, now() - interval '40 days', 43.1, 77.0),
+    (gen_random_uuid(), closed_hike,   uid, now() - interval '2 days',  43.1, 77.0),
+    (gen_random_uuid(), open_inc_hike, uid, now() - interval '40 days', 43.1, 77.0);
+  n := public.purge_old_location_points();
+  if n <> 1 then raise exception 'FAIL: retention deleted % points, expected 1', n; end if;
+  if (select count(*) from public.location_points where hike_id = closed_hike) <> 1 then
+    raise exception 'FAIL: the recent point of a closed hike must stay';
+  end if;
+  if (select count(*) from public.location_points where hike_id in (active_hike, open_inc_hike)) <> 2 then
+    raise exception 'FAIL: points of an active hike or an open incident must stay';
+  end if;
+  raise notice 'PASS: GPS retention deletes only old points of closed hikes without an open incident';
+end $$;
+
 \echo ALL DATABASE TESTS PASSED

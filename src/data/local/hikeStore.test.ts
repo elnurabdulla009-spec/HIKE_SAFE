@@ -68,6 +68,41 @@ describe('local hike store', () => {
     assert.equal((await store.active('u1'))?.sosRequestedAt, null);
   });
 
+  it('"I\'m back safe" offline: closed on the phone at once, kept until the server knows', async () => {
+    const store = await setup();
+    await store.put(newRecord(hike('h1'), 'u1'));
+    await store.requestFinish('h1', T0 + 99);
+    assert.equal(await store.active('u1'), null, 'no longer active on the phone');
+    assert.deepEqual(await store.pendingFinishes('u1'), [{ hikeId: 'h1', destination: 'Kok-Zhailau', finishedAt: T0 + 99 }]);
+    assert.deepEqual(await store.pendingFinishes('u2'), []);
+    // A stale server copy that still says ACTIVE can never reopen it (rule 03).
+    await store.put(newRecord(hike('h1'), 'u1'));
+    assert.equal((await store.get('h1'))?.hike.status, 'COMPLETED');
+    await store.clearFinish('h1');
+    assert.deepEqual(await store.pendingFinishes('u1'), []);
+  });
+
+  it('retention: old fixes and old closed hikes go; active, SOS and unsent "back safe" stay', async () => {
+    const db = nodeDb();
+    await migrate(db);
+    const store = createHikeStore(db);
+    const sink = createSqlitePointSink(db);
+    const old = T0 - 40 * 86_400_000;
+    const fix = { lat: 43.1, lng: 77.0, timestamp: old, accuracy: 8 };
+    await store.put(newRecord(hike('active'), 'u1'), old);
+    await store.put(newRecord({ ...hike('closed'), status: 'COMPLETED' }, 'u1'), old);
+    await store.put(newRecord({ ...hike('unsent'), status: 'ACTIVE' }, 'u1'), old);
+    await store.requestFinish('unsent', old);
+    for (const id of ['active', 'closed', 'unsent']) await sink.add(id, [fix, { ...fix, timestamp: T0 }]);
+    await store.purgeOld(T0 - 30 * 86_400_000);
+    assert.equal(await store.get('closed'), null, 'old closed hike deleted');
+    assert.equal(await sink.unsyncedCount('closed'), 1, 'its recent fix stays');
+    assert.ok(await store.get('active'));
+    assert.equal(await sink.unsyncedCount('active'), 2, 'active hike untouched');
+    assert.ok(await store.get('unsent'));
+    assert.equal(await sink.unsyncedCount('unsent'), 2, 'not deleted before the server knows');
+  });
+
   it('finds the newest active hike of THIS user only', async () => {
     const store = await setup();
     await store.put(newRecord(hike('old', 0), 'u1'));

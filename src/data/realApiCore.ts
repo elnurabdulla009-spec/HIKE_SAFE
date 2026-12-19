@@ -44,6 +44,8 @@ import type {
   RiskReason,
 } from '../domain/types.ts';
 import type { HikeStore } from './local/hikeStore.ts';
+import { uploadFixes } from './pointUpload.ts';
+import { retentionCutoff } from '../domain/retention.ts';
 import type { PointSink } from './local/pointSink.ts';
 import type { BatteryReading } from './local/trackingState.ts';
 import {
@@ -310,11 +312,16 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
    * server's answer is copied to the phone in the background. Only a `live` session may conclude
    * from the server that a hike is no longer active. Also restarts GPS if the OS stopped it.
    */
+  let purgedThisRun = false;
   async function getActiveHike(): Promise<Hike | null> {
     const { session, live } = await loadSessionInfo();
     if (!session) throw new ApiError('NOT_SIGNED_IN', 'Please sign in first.');
     const userId = session.userId;
     const store = await p.hikeStore();
+    if (!purgedThisRun) {
+      purgedThisRun = true; // once per app start: old GPS history leaves the phone (privacy)
+      await store.purgeOld(retentionCutoff(clock())).catch(() => {});
+    }
     const local = (await store.active(userId))?.hike ?? null;
 
     const fromServer = async (): Promise<Hike | null> => {
@@ -329,8 +336,11 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
 
     let hike = local;
     if (live) {
-      if (local) void fromServer().catch(() => {});
-      else hike = await fromServer().catch(() => null);
+      // Tell the server about "I'm back safe" made offline BEFORE asking it what is active.
+      const flushed = flushFinishes(userId).then(() => true, () => false);
+      const ask = async () => ((await flushed) ? fromServer() : local);
+      if (local) void ask().catch(() => {});
+      else hike = await ask().catch(() => null);
     }
     if (hike) {
       await p.tracking.ensure(hike.id).catch((e) =>
@@ -338,6 +348,31 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
       );
     }
     return hike;
+  }
+
+  /** Closes the hike and its incident on the server (idempotent: only ACTIVE / OPEN rows change). */
+  async function finishOnServer(hikeId: string, at: number): Promise<void> {
+    const iso = new Date(at).toISOString();
+    // Upload the last fixes first: they show where the hike really ended.
+    await uploadFixes(db(), await p.pointSink(), hikeId, clock).catch(() => {});
+    check(
+      await db().from('hikes').update({ status: 'COMPLETED', completed_at: iso }).eq('id', hikeId).eq('status', 'ACTIVE'),
+      'Finish hike',
+    );
+    // RULE 03: close the incident too. A resolved incident can never re-open (DB trigger).
+    check(
+      await db().from('incidents').update({ status: 'RESOLVED', resolved_at: iso }).eq('hike_id', hikeId).eq('status', 'OPEN'),
+      'Resolve incident',
+    );
+  }
+
+  /** Sends every "I'm back safe" made without network. Stops at the first failure (still offline). */
+  async function flushFinishes(userId: string): Promise<void> {
+    const store = await p.hikeStore();
+    for (const f of await store.pendingFinishes(userId)) {
+      await withTimeout(finishOnServer(f.hikeId, f.finishedAt), SERVER_TIMEOUT);
+      await store.clearFinish(f.hikeId);
+    }
   }
 
   /** Battery level the GPS task last saw (0..1), if it is recent. Feeds LOW_BATTERY. */
@@ -480,6 +515,10 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
       }
     }
     if (!rec && !server) throw new ApiError('NOT_FOUND', 'Hike not found.');
+    if (server) {
+      // GPS fixes recorded on the phone → server (idempotent). Best effort: a failure keeps them for next time.
+      await withTimeout(uploadFixes(db(), await p.pointSink(), hikeId, clock), SERVER_TIMEOUT).catch(() => {});
+    }
     rec = { ...(rec ?? newRecord(server!.hike, userId)), hike: server?.hike ?? rec!.hike };
     const hike = rec.hike;
 
@@ -633,22 +672,28 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
       return hike;
     },
 
+    /**
+     * "I'm back safe": works without network. GPS stops and the hike closes ON THE PHONE first;
+     * then the server is told (now, or later by flushFinishes). Never throws because of the network.
+     */
     async finishHike(hikeId) {
       await requireUserId();
       // Stop GPS FIRST and locally: tracking must end even if the network call below fails.
       await p.tracking.stop().catch((e) =>
         console.warn('[gps] could not stop tracking:', e instanceof Error ? e.message : e),
       );
-      const now = new Date().toISOString();
-      check(
-        await db().from('hikes').update({ status: 'COMPLETED', completed_at: now }).eq('id', hikeId).eq('status', 'ACTIVE'),
-        'Finish hike',
-      );
-      // RULE 03: close the incident too. A resolved incident can never re-open (DB trigger).
-      check(
-        await db().from('incidents').update({ status: 'RESOLVED', resolved_at: now }).eq('hike_id', hikeId).eq('status', 'OPEN'),
-        'Resolve incident',
-      );
+      const store = await p.hikeStore();
+      const at = clock();
+      await store.requestFinish(hikeId, at);
+      await withTimeout(finishOnServer(hikeId, at), SERVER_TIMEOUT)
+        .then(() => store.clearFinish(hikeId))
+        .catch(() => { /* offline: pendingBackSafe() tells the home screen; sent later */ });
+    },
+
+    async pendingBackSafe() {
+      const session = await loadSession();
+      if (!session) return [];
+      return (await p.hikeStore()).pendingFinishes(session.userId);
     },
 
     async listPastHikes() {

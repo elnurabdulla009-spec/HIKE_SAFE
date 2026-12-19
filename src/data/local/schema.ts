@@ -40,6 +40,13 @@ const MIGRATIONS: string[] = [
     requested_at INTEGER NOT NULL
   );
   `,
+  // v3 — "I'm back safe" pressed without network: kept until the server closed the hike (rule 03).
+  `
+  CREATE TABLE IF NOT EXISTS finish_requests (
+    hike_id     TEXT PRIMARY KEY,
+    finished_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

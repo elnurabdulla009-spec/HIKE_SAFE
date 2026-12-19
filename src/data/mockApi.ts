@@ -262,6 +262,10 @@ export const mockApi: HikeSafeApi = {
     notify(hikeId);
   },
 
+  async pendingBackSafe() {
+    return []; // the demo "server" always gets "I'm back safe" at once
+  },
+
   async listPastHikes() {
     requireSession();
     await delay();

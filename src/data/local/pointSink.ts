@@ -12,6 +12,14 @@ export interface PointSink {
   recent(hikeId: string, sinceMs: number): Promise<LocationSample[]>;
   /** Fixes that are on the phone but not on the server yet. */
   unsyncedCount(hikeId: string): Promise<number>;
+  /** The oldest fixes of a hike that the server does not have yet, with their device ids. */
+  unsynced(hikeId: string, limit: number): Promise<StoredFix[]>;
+  /** The server confirmed these ids. */
+  markSynced(ids: string[], at: number): Promise<void>;
+}
+
+export interface StoredFix extends LocationSample {
+  id: string;
 }
 
 /** Rows per INSERT (6 params each; far below SQLite's bound-parameter limit). */
@@ -50,6 +58,21 @@ export function createSqlitePointSink(db: SqlDb, newId: () => string = uuidv4): 
         [hikeId, sinceMs],
       );
       return rows.map((r) => ({ lat: r.lat, lng: r.lng, timestamp: r.recorded_at, accuracy: r.accuracy_m }));
+    },
+
+    async unsynced(hikeId, limit) {
+      const rows = await db.getAllAsync<PointRow & { id: string }>(
+        'SELECT id, recorded_at, lat, lng, accuracy_m FROM location_points WHERE hike_id = ? AND synced_at IS NULL ORDER BY recorded_at ASC LIMIT ?',
+        [hikeId, limit],
+      );
+      return rows.map((r) => ({ id: r.id, lat: r.lat, lng: r.lng, timestamp: r.recorded_at, accuracy: r.accuracy_m }));
+    },
+
+    async markSynced(ids, at) {
+      for (let i = 0; i < ids.length; i += CHUNK) {
+        const chunk = ids.slice(i, i + CHUNK);
+        await db.runAsync(`UPDATE location_points SET synced_at = ? WHERE id IN (${chunk.map(() => '?').join(', ')})`, [at, ...chunk]);
+      }
     },
 
     async unsyncedCount(hikeId) {

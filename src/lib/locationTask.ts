@@ -26,6 +26,9 @@ import * as TaskManager from 'expo-task-manager';
 import { PermissionsAndroid, Platform } from 'react-native';
 import { ApiError } from '../data/api.ts';
 import { getLocalDb, getPointSink } from '../data/local/db';
+import { uploadFixes } from '../data/pointUpload.ts';
+import { withTimeout } from './timeout.ts';
+import { getSupabase } from './supabase.ts';
 import {
   clearTrackedHikeId,
   getTrackedHikeId,
@@ -82,6 +85,19 @@ async function store(hikeId: string, locations: Location.LocationObject[]): Prom
   await (await getPointSink()).add(hikeId, samples);
 }
 
+/**
+ * Screen off, app in the background: still send the fixes to the server now and then, so the
+ * server knows the last position even if the phone dies later (the Telegram map pin).
+ * At most once a minute, never longer than 15 s, and never blocking the recording.
+ */
+const UPLOAD_EVERY_MS = 60_000;
+let lastUploadTry = 0;
+async function tryUpload(hikeId: string): Promise<void> {
+  if (process.env.EXPO_PUBLIC_API !== 'real' || Date.now() - lastUploadTry < UPLOAD_EVERY_MS) return;
+  lastUploadTry = Date.now();
+  await withTimeout(uploadFixes(getSupabase(), await getPointSink(), hikeId), 15_000);
+}
+
 TaskManager.defineTask<{ locations: Location.LocationObject[] }>(LOCATION_TASK, async ({ data, error }) => {
   if (error) {
     console.warn('[gps] task error:', error.message);
@@ -96,6 +112,7 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(LOCATION_TASK, 
     }
     await store(hikeId, data?.locations ?? []);
     await recordBattery();
+    await tryUpload(hikeId).catch(() => { /* offline: the fixes wait on the phone */ });
   } catch (e) {
     // Never crash the task: the next batch will try again.
     console.warn('[gps] could not store fixes:', e instanceof Error ? e.message : e);

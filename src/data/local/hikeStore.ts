@@ -12,6 +12,17 @@ export interface HikeStore {
   requestSos(hikeId: string, at: number): Promise<void>;
   /** Only when the server has the SOS (or the hike is closed). */
   clearSos(hikeId: string): Promise<void>;
+  /** "I'm back safe" on this phone: closes the local copy at once and remembers to tell the server. */
+  requestFinish(hikeId: string, at: number): Promise<void>;
+  /** Finishes the server does not know yet, of this user, oldest first. */
+  pendingFinishes(userId: string): Promise<{ hikeId: string; destination: string; finishedAt: number }[]>;
+  /** The server closed the hike. */
+  clearFinish(hikeId: string): Promise<void>;
+  /**
+   * Privacy: deletes GPS fixes older than `cutoff` and closed hikes not touched since then.
+   * Never touches an ACTIVE hike, a pending SOS, or a "back safe" the server does not have yet.
+   */
+  purgeOld(cutoff: number): Promise<void>;
   /** The newest ACTIVE hike of this user on this phone. */
   active(userId: string): Promise<LocalHikeRecord | null>;
   /**
@@ -37,6 +48,9 @@ export function createHikeStore(db: SqlDb): HikeStore {
     },
 
     async put(rec, now = Date.now()) {
+      // Rule 03 on the phone: a hike finished here never becomes ACTIVE again from a stale copy.
+      const finished = await db.getFirstAsync<{ n: number }>('SELECT 1 AS n FROM finish_requests WHERE hike_id = ?', [rec.hike.id]);
+      if (finished && rec.hike.status === 'ACTIVE') rec = { ...rec, hike: { ...rec.hike, status: 'COMPLETED' } };
       await db.runAsync(
         `INSERT INTO local_hikes (id, user_id, status, started_at, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, status = excluded.status,
@@ -51,6 +65,36 @@ export function createHikeStore(db: SqlDb): HikeStore {
 
     async clearSos(hikeId) {
       await db.runAsync('DELETE FROM sos_requests WHERE hike_id = ?', [hikeId]);
+    },
+
+    async requestFinish(hikeId, at) {
+      const rec = await this.get(hikeId);
+      if (rec) await this.put({ ...rec, hike: { ...rec.hike, status: 'COMPLETED' } }, at);
+      await db.runAsync('INSERT INTO finish_requests (hike_id, finished_at) VALUES (?, ?) ON CONFLICT DO NOTHING', [hikeId, at]);
+    },
+
+    async pendingFinishes(userId) {
+      const rows = await db.getAllAsync<{ hike_id: string; finished_at: number; data: string }>(
+        `SELECT f.hike_id, f.finished_at, h.data FROM finish_requests f JOIN local_hikes h ON h.id = f.hike_id
+         WHERE h.user_id = ? ORDER BY f.finished_at ASC`,
+        [userId],
+      );
+      return rows.map((r) => ({
+        hikeId: r.hike_id,
+        finishedAt: r.finished_at,
+        destination: parse(r.data, null)?.hike.destination ?? '',
+      }));
+    },
+
+    async clearFinish(hikeId) {
+      await db.runAsync('DELETE FROM finish_requests WHERE hike_id = ?', [hikeId]);
+    },
+
+    async purgeOld(cutoff) {
+      const keep = `SELECT id FROM local_hikes WHERE status = 'ACTIVE'
+        UNION SELECT hike_id FROM sos_requests UNION SELECT hike_id FROM finish_requests`;
+      await db.runAsync(`DELETE FROM location_points WHERE recorded_at < ? AND hike_id NOT IN (${keep})`, [cutoff]);
+      await db.runAsync(`DELETE FROM local_hikes WHERE updated_at < ? AND id NOT IN (${keep})`, [cutoff]);
     },
 
     async active(userId) {

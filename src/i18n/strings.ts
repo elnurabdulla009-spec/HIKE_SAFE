@@ -45,6 +45,7 @@ const en = {
   home: {
     title: 'Ready for a hike?',
     contactOk: (names: string) => `Trusted contact: ${names}`,
+    backSafePending: (destination: string) => `"I'm back safe" (${destination}) is saved on this phone but has NOT reached the server yet: no network. Until it does, your contact may still get an alert. Open the app when you have network, or tell your contact you are back.`,
     contactMissing: 'Step 1: add a trusted contact. They are told if you do not return on time.',
     manageContacts: 'Manage contacts',
     addContact: 'Add trusted contact',
@@ -320,6 +321,7 @@ const ru: Strings = {
   home: {
     title: 'Готовы к походу?',
     contactOk: (names) => `Доверенный контакт: ${names}`,
+    backSafePending: (destination: string) => `«Я вернулся» (${destination}) сохранено в телефоне, но ещё НЕ дошло до сервера: нет сети. Пока не дойдёт, ваш контакт может получить тревогу. Откройте приложение, когда появится сеть, или сами сообщите контакту, что вы вернулись.`,
     contactMissing: 'Шаг 1: добавьте доверенный контакт. Ему сообщат, если вы не вернётесь вовремя.',
     manageContacts: 'Контакты',
     addContact: 'Добавить контакт',
@@ -608,6 +610,7 @@ const kk: Strings = {
   home: {
     title: 'Жорыққа дайынсыз ба?',
     contactOk: (names) => `Сенімді адам: ${names}`,
+    backSafePending: (destination: string) => `«Аман оралдым» (${destination}) телефонда сақталды, бірақ серверге әлі ЖЕТКЕН ЖОҚ: желі жоқ. Жеткенше сенімді адамыңызға дабыл келуі мүмкін. Желі болғанда қосымшаны ашыңыз немесе сенімді адамға оралғаныңызды өзіңіз айтыңыз.`,
     contactMissing: '1-қадам: сенімді адамды қосыңыз. Уақытында оралмасаңыз, оған хабарлайды.',
     manageContacts: 'Байланыстар',
     addContact: 'Сенімді адамды қосу',

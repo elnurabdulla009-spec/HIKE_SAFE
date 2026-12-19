@@ -140,5 +140,10 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
   SQLite `local_hikes` + `sos_requests` (schema v2, `hikeStore.ts`), `realApiCore.ts` (ports, no Expo; node tests
   with a fake Supabase in `realApiCore.test.ts`), `realApi.ts` = wiring. Phone copy first, server ≤ 8 s, serial
   syncs per hike, remembered identity when the token cannot refresh offline (`live: false` → never trust server).
-  `LiveStatus.sosPending` (api.ts, additive). Next: GPS upload (synced_at), "I'm back safe" offline, retention.
+  `LiveStatus.sosPending` (api.ts, additive).
+- Stage 5 slice 2 (`backend/offline-sync`, on top of slice 1): GPS upload (`src/data/pointUpload.ts`, idempotent
+  by phone id, live sync + background task ≤ 1/min), "I'm back safe" offline (SQLite v3 `finish_requests`,
+  `api.pendingBackSafe()` → home warning), 30-day GPS retention (`src/domain/retention.ts`, phone purge per app
+  start, server `purge_old_location_points()` + daily pg_cron, RLS test). Needs Elnur: run the migration + cron.
+  Known gap: notify-contacts may not re-alert when SOS is added to an already-notified OVERDUE incident.
 - DB tests without psql: Docker `postgres:15-alpine`, run auth_stub + all migrations + rls_test.sql.

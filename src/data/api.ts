@@ -112,6 +112,11 @@ export interface HikeSafeApi {
   /** "I'm back safe." Stops tracking, closes the hike and any open incident. */
   finishHike(hikeId: string): Promise<void>;
   listPastHikes(): Promise<Hike[]>;
+  /**
+   * "I'm back safe" was pressed without network and the server does not know yet: until it does,
+   * the server may still alert the contact. The home screen says so. Empty when all is sent.
+   */
+  pendingBackSafe(): Promise<{ hikeId: string; destination: string; finishedAt: number }[]>;
 
   // ── Live hike ──
   getLiveStatus(hikeId: string): Promise<LiveStatus>;
