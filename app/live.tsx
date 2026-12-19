@@ -17,15 +17,10 @@ import { logPilot } from '../src/pilot/pilotLog.ts';
 import { BackupSms, EmergencyActions } from '../src/components/EmergencyActions.tsx';
 import { backupSmsReason, buildBackupSms, type SmsReason } from '../src/domain/emergency.ts';
 
+import { withTimeout } from '../src/lib/timeout.ts';
+
 /** Saving the SOS must not keep the emergency buttons hidden for long (no network in the mountains). */
 const SOS_SAVE_TIMEOUT_MS = 10_000;
-
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout')), ms);
-    p.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
-  });
-}
 
 // Safety rule 4: a queue is not a rescue. Only CONTACT_NOTIFIED says "notified" (t.delivery).
 
@@ -188,7 +183,8 @@ export default function Live() {
       {/* Safety rule 5: SOS always asks first. */}
       {sosActive || sosAttempt ? (
         <Card tone="danger">
-          <Body>{sosActive || sosAttempt?.saved ? t.live.sosActive : t.emergency.sosNotSaved}</Body>
+          <Body>{status.sosPending ? t.emergency.sosQueued
+            : sosActive || sosAttempt?.saved ? t.live.sosActive : t.emergency.sosNotSaved}</Body>
           <Text style={{ fontSize: 20, fontWeight: '700', color: colors.text }}>{t.emergency.title}</Text>
           <EmergencyActions contacts={contacts} smsBody={smsBody('SOS')} />
           {!sosActive && !sosAttempt?.saved && (

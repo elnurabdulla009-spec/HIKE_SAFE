@@ -273,6 +273,7 @@ const en = {
     contactsUnavailable: 'Could not load your contacts (no network). Call 112, or dial your contact yourself.',
     openFailed: (phone: string) => `Could not open the phone app. Dial ${phone} yourself.`,
     sosNotSaved: 'Could not reach the HIKE SAFE server: your contact has NOT been told by the app. Call or SMS them now.',
+    sosQueued: 'SOS is saved on this phone. No network: it will be sent when the phone is online. Your contact has NOT been told yet. Call 112 or your contact, or send an SMS (needs only mobile signal).',
   },
   apiErrors: {} as Record<string, string>,
 };
@@ -545,6 +546,7 @@ const ru: Strings = {
     contactsUnavailable: 'Не удалось загрузить контакты (нет сети). Позвоните в 112 или наберите контакт сами.',
     openFailed: (phone) => `Не удалось открыть приложение телефона. Наберите ${phone} сами.`,
     sosNotSaved: 'Сервер HIKE SAFE недоступен: приложение НЕ сообщило вашему контакту. Позвоните или напишите SMS сейчас.',
+    sosQueued: 'SOS сохранён в телефоне. Нет сети: он отправится, когда появится интернет. Ваш контакт ещё НЕ знает. Позвоните в 112 или контакту, или отправьте SMS (нужна только мобильная связь).',
   },
   apiErrors: {
     'Please sign in first.': 'Сначала войдите.',
@@ -831,6 +833,7 @@ const kk: Strings = {
     contactsUnavailable: 'Байланыстарды жүктеу мүмкін болмады (желі жоқ). 112-ге қоңырау шалыңыз немесе нөмірді өзіңіз теріңіз.',
     openFailed: (phone) => `Телефон қолданбасы ашылмады. ${phone} нөмірін өзіңіз теріңіз.`,
     sosNotSaved: 'HIKE SAFE серверіне қосылу мүмкін болмады: қосымша сенімді адамыңызға ХАБАРЛАМАДЫ. Қазір қоңырау шалыңыз немесе SMS жіберіңіз.',
+    sosQueued: 'SOS телефонда сақталды. Желі жоқ: интернет пайда болғанда жіберіледі. Сенімді адамыңыз әлі БІЛМЕЙДІ. 112-ге не сенімді адамға қоңырау шалыңыз немесе SMS жіберіңіз (тек ұялы байланыс керек).',
   },
   apiErrors: {
     'Please sign in first.': 'Алдымен кіріңіз.',

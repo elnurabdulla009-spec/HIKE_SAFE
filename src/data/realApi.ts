@@ -4,7 +4,10 @@
 // Sign-in, contacts, hikes, incidents and SOS on the server.
 // GPS (stage 4): background task → local SQLite. Risk is evaluated from the fixes stored
 // ON THE PHONE (local first), merged with any the server already has.
-// Next (stage 5): upload unsynced fixes + offline queue for hikes, SOS and incidents.
+// Offline (stage 5): every hike is also kept on the phone (src/data/local/hikeStore.ts). If the
+// server cannot be reached, the live screen is built from that copy, an SOS is stored on the
+// phone first and uploaded (same ids, idempotent) as soon as the server answers again.
+// The rules live in src/domain/localFirst.ts.
 //
 // Security notes:
 // - The anon/publishable key is public by design; RLS decides which rows a user sees.
@@ -15,18 +18,32 @@ import { uuidv4 } from '../lib/uuid.ts';
 import { applyEvaluation } from '../domain/incident.ts';
 import { evaluateRisk, usableSamples } from '../domain/risk.ts';
 import { sanitizeSamples } from '../domain/tracking.ts';
+import {
+  incidentBase,
+  newRecord,
+  offlineStep,
+  onlineStep,
+  pendingCount,
+  requestSos,
+  sosActive,
+  sosPending,
+  type LocalHikeRecord,
+} from '../domain/localFirst.ts';
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
+import { withTimeout } from '../lib/timeout.ts';
 import type {
   Hike,
   HikeStatus,
   Incident,
   LatLng,
   LocationSample,
+  RiskEvaluation,
   RiskLevel,
   RiskReason,
 } from '../domain/types.ts';
 import { ensureTracking, requestTrackingPermissions, startTracking, stopTracking } from '../lib/locationTask';
 import { getSupabase } from '../lib/supabase.ts';
-import { getLocalDb, getPointSink } from './local/db';
+import { getHikeStore, getLocalDb, getPointSink } from './local/db';
 import { getBattery } from './local/trackingState.ts';
 import {
   ApiError,
@@ -45,6 +62,13 @@ const POLL_MS = 15_000;
 const SAMPLE_WINDOW_MS = 6 * 60 * 60_000; // last 6 hours of GPS is enough for the engine
 /** An older battery reading says nothing about now. */
 const BATTERY_MAX_AGE_MS = 60 * 60_000;
+/**
+ * With no or very weak signal a request can hang for a long time. After this the app stops
+ * waiting and works from the phone's own data (the live screen and SOS must never wait long).
+ */
+const SERVER_TIMEOUT_MS = 8_000;
+/** Who was signed in on this phone: lets the app open offline after the 1-hour token expired. */
+const IDENTITY_KEY = 'hikesafe.identity.v1';
 
 // ── Row shapes (what Postgres returns) ──────────────────────────────────────
 interface HikeRow {
@@ -82,6 +106,7 @@ interface ContactRow {
   telegram_link_code?: string | null;
 }
 
+const INCIDENT_COLUMNS = 'id, hike_id, status, opened_at, updated_at, resolved_at, peak_level, peak_score, reasons, contact_notified_at';
 const CONTACT_COLUMNS = 'id, name, phone, telegram_chat_id, telegram_link_code';
 const CONTACT_COLUMNS_BEFORE_TELEGRAM = 'id, name, phone, telegram_chat_id';
 /** Postgres "undefined column": the database does not have the Telegram migration yet. */
@@ -147,11 +172,37 @@ function check<T>(result: { data: T; error: { message: string } | null }, what: 
 export function createRealApi(): HikeSafeApi {
   const db = () => getSupabase();
 
+  /**
+   * The signed-in user. Offline, Supabase cannot refresh an expired token and says "no session",
+   * although nobody signed out: then the identity remembered on this phone is used, so the live
+   * screen and SOS still open. Server requests still need a valid token (RLS), so this only
+   * unlocks the phone's own copy. Any other auth error (e.g. revoked) means signed out.
+   */
+  async function loadSession(): Promise<Session | null> {
+    let user: { id: string; email?: string } | undefined;
+    let error: unknown = null;
+    try {
+      const r = await withTimeout(db().auth.getSession(), SERVER_TIMEOUT_MS);
+      user = r.data.session?.user;
+      error = r.error;
+    } catch (e) {
+      error = e; // timeout or network
+    }
+    if (user) {
+      const session: Session = { userId: user.id, email: user.email ?? '', displayName: null };
+      await AsyncStorage.setItem(IDENTITY_KEY, JSON.stringify(session)).catch(() => {});
+      return session;
+    }
+    const offline = error !== null && (isAuthRetryableFetchError(error) || (error instanceof Error && error.message === 'timeout'));
+    if (!offline) return null;
+    const cached = await AsyncStorage.getItem(IDENTITY_KEY).catch(() => null);
+    try { return cached ? (JSON.parse(cached) as Session) : null; } catch { return null; }
+  }
+
   async function requireUserId(): Promise<string> {
-    const { data } = await db().auth.getSession();
-    const id = data.session?.user.id;
-    if (!id) throw new ApiError('NOT_SIGNED_IN', 'Please sign in first.');
-    return id;
+    const session = await loadSession();
+    if (!session) throw new ApiError('NOT_SIGNED_IN', 'Please sign in first.');
+    return session.userId;
   }
 
   async function fetchHike(hikeId: string): Promise<Hike> {
@@ -167,7 +218,7 @@ export function createRealApi(): HikeSafeApi {
     return check(
       await db()
         .from('incidents')
-        .select('id, hike_id, status, opened_at, updated_at, resolved_at, peak_level, peak_score, reasons, contact_notified_at')
+        .select(INCIDENT_COLUMNS)
         .eq('hike_id', hikeId)
         .maybeSingle(),
       'Load incident',
@@ -203,9 +254,24 @@ export function createRealApi(): HikeSafeApi {
     return row ? toHike(row) : null;
   }
 
-  /** Active hike for the screens. Also restarts GPS if the OS stopped it (reboot, update...). */
+  /**
+   * Active hike for the screens: the server's answer (copied to the phone), or the phone's copy
+   * when the server cannot be reached. Also restarts GPS if the OS stopped it (reboot, update...).
+   */
   async function getActiveHike(): Promise<Hike | null> {
-    const hike = await fetchActiveHike();
+    const userId = await requireUserId();
+    const store = await getHikeStore();
+    let hike: Hike | null;
+    try {
+      hike = await withTimeout(fetchActiveHike(), SERVER_TIMEOUT_MS);
+      if (hike) {
+        const rec = (await store.get(hike.id)) ?? newRecord(hike, userId);
+        await store.put({ ...rec, hike });
+      }
+      await store.closeOthers(userId, hike?.id ?? null);
+    } catch {
+      hike = (await store.active(userId))?.hike ?? null; // offline: the phone's copy
+    }
     if (hike) {
       await ensureTracking(hike.id).catch((e) =>
         console.warn('[gps] could not resume tracking:', e instanceof Error ? e.message : e),
@@ -220,34 +286,24 @@ export function createRealApi(): HikeSafeApi {
     return b && now - b.at <= BATTERY_MAX_AGE_MS ? b.level : null;
   }
 
-  /** Evaluates risk and writes the (single) incident back if it was created or changed. */
-  async function syncStatus(hikeId: string, opts: { sos?: boolean } = {}): Promise<LiveStatus> {
-    const userId = await requireUserId();
-    const now = Date.now();
-    const hike = await fetchHike(hikeId);
-    // LOCAL FIRST: the phone's own fixes, plus any the server has (e.g. after a reinstall).
-    const sink = await getPointSink();
-    const [localSamples, serverSamples, queuedEvents, currentRow, batteryLevel] = await Promise.all([
-      sink.recent(hikeId, now - SAMPLE_WINDOW_MS),
-      fetchSamples(hikeId, now).catch(() => []),
-      sink.unsyncedCount(hikeId),
+  /** Everything the server knows about a hike, or an error if it cannot be reached. */
+  async function loadServerView(hikeId: string, now: number) {
+    const [hike, incidentRow, samples] = await Promise.all([
+      fetchHike(hikeId),
       fetchIncident(hikeId),
-      recentBattery(now),
+      fetchSamples(hikeId, now).catch(() => [] as LocationSample[]),
     ]);
-    const samples = sanitizeSamples([...localSamples, ...serverSamples], now);
-    const current = currentRow ? toIncident(currentRow) : null;
+    return { hike, incident: incidentRow ? toIncident(incidentRow) : null, samples };
+  }
 
-    if (hike.status === 'ACTIVE') {
-      await ensureTracking(hike.id).catch(() => { /* the live screen shows the GPS state honestly */ });
-    }
-
-    const sosActive = opts.sos === true || (current?.status === 'OPEN' && current.reasons.includes('MANUAL_SOS'));
-    const evaluation = evaluateRisk({ now, hike, samples, batteryLevel, sosActive });
-    const next = applyEvaluation(hike, current, evaluation, () => uuidv4());
-
-    let incident = current;
-    if (next && !current) {
-      // RULE 02 is also enforced by UNIQUE(hike_id): if the server opened one first, we read it back.
+  /**
+   * Writes the (single) incident to the server if it was created or changed (RULE 02, also
+   * enforced by UNIQUE(hike_id)). `base` is the server's incident, or our provisional offline one
+   * (then it is inserted with ITS id, so a retry can never create a second one).
+   */
+  async function writeIncident(hike: Hike, server: Incident | null, base: Incident | null, evaluation: RiskEvaluation, userId: string): Promise<Incident | null> {
+    const next = applyEvaluation(hike, base, evaluation, () => uuidv4());
+    if (next && !server) {
       const inserted = await db()
         .from('incidents')
         .insert({
@@ -259,31 +315,103 @@ export function createRealApi(): HikeSafeApi {
           peak_score: next.peakScore,
           reasons: next.reasons,
         })
-        .select('id, hike_id, status, opened_at, updated_at, resolved_at, peak_level, peak_score, reasons, contact_notified_at')
+        .select(INCIDENT_COLUMNS)
         .maybeSingle();
-      const row = inserted.error ? await fetchIncident(hikeId) : (inserted.data as IncidentRow | null);
-      incident = row ? toIncident(row) : null;
-    } else if (next && current && next.status === 'OPEN' &&
-               (next.peakScore !== current.peakScore || next.reasons.length !== current.reasons.length)) {
+      // Already there (a retry, or the server opened one first): read back the server's copy.
+      const row = inserted.error ? await fetchIncident(hike.id) : (inserted.data as IncidentRow | null);
+      if (inserted.error && !row) throw new Error(`Save incident failed: ${inserted.error.message}`);
+      return row ? toIncident(row) : null;
+    }
+    if (next && server && next.status === 'OPEN' &&
+        (next.peakScore !== server.peakScore || next.reasons.length !== server.reasons.length)) {
       const updated = check(
         await db()
           .from('incidents')
           .update({ peak_level: next.peakLevel, peak_score: next.peakScore, reasons: next.reasons })
-          .eq('id', current.id)
-          .select('id, hike_id, status, opened_at, updated_at, resolved_at, peak_level, peak_score, reasons, contact_notified_at')
+          .eq('id', server.id)
+          .select(INCIDENT_COLUMNS)
           .maybeSingle(),
         'Update incident',
       ) as IncidentRow | null;
-      incident = updated ? toIncident(updated) : current;
+      return updated ? toIncident(updated) : server;
     }
+    return server;
+  }
+
+  /**
+   * The live status. LOCAL FIRST: the SOS request is saved on the phone before any network call;
+   * then the server is asked (at most SERVER_TIMEOUT_MS). Without an answer, the status is built
+   * from the phone's copy and says OFFLINE, so the live screen and its SOS buttons always open.
+   */
+  async function syncStatus(hikeId: string, opts: { sos?: boolean } = {}): Promise<LiveStatus> {
+    const userId = await requireUserId();
+    const now = Date.now();
+    const store = await getHikeStore();
+    const sink = await getPointSink();
+
+    let rec: LocalHikeRecord | null = await store.get(hikeId);
+    if (opts.sos && rec) {
+      rec = requestSos(rec, now);
+      await store.put(rec); // saved on the phone FIRST
+    }
+
+    let server: Awaited<ReturnType<typeof loadServerView>> | null = null;
+    try {
+      server = await withTimeout(loadServerView(hikeId, now), SERVER_TIMEOUT_MS);
+    } catch (e) {
+      // Unknown on the phone AND not on the server: there is nothing to show.
+      if (!rec) throw e instanceof ApiError ? e : new ApiError('NOT_FOUND', 'Hike not found.');
+    }
+
+    if (!rec) {
+      rec = newRecord(server!.hike, userId);
+      if (opts.sos) rec = requestSos(rec, now);
+    }
+    const hike = server?.hike ?? rec.hike;
+    rec = { ...rec, hike };
+
+    const [localSamples, unsyncedFixes, batteryLevel] = await Promise.all([
+      sink.recent(hikeId, now - SAMPLE_WINDOW_MS),
+      sink.unsyncedCount(hikeId),
+      recentBattery(now),
+    ]);
+    const samples = sanitizeSamples([...localSamples, ...(server?.samples ?? [])], now);
+
+    if (hike.status === 'ACTIVE') {
+      await ensureTracking(hike.id).catch(() => { /* the live screen shows the GPS state honestly */ });
+    }
+
+    const evaluation = evaluateRisk({ now, hike, samples, batteryLevel, sosActive: sosActive(rec, server?.incident ?? null) });
+
+    let incident: Incident | null = null;
+    let online = server !== null;
+    if (server) {
+      try {
+        const written = await withTimeout(
+          writeIncident(hike, server.incident, incidentBase(rec, server.incident), evaluation, userId),
+          SERVER_TIMEOUT_MS,
+        );
+        rec = onlineStep(rec, hike, written);
+        incident = written;
+      } catch {
+        online = false; // the server answered the read but not the write: treat as offline
+      }
+    }
+    if (!online) {
+      const step = offlineStep(rec, evaluation, () => uuidv4());
+      rec = step.rec;
+      incident = step.incident;
+    }
+    await store.put(rec);
 
     const track = usableSamples(samples, now).slice(-TRACK_LIMIT);
     return {
       hike,
       evaluation,
       incident,
-      network: 'ONLINE', // stage 5: real connectivity detection + offline queue
-      queuedEvents, // honest: fixes stored on the phone that the server has not got yet
+      network: online ? 'ONLINE' : 'OFFLINE', // OFFLINE = the server could not be reached just now
+      queuedEvents: pendingCount(rec, unsyncedFixes), // honest: what the server does not have yet
+      sosPending: sosPending(rec),
       lastFixAt: track.at(-1)?.timestamp ?? null,
       track,
     };
@@ -291,11 +419,7 @@ export function createRealApi(): HikeSafeApi {
 
   return {
     // ── Sign-in ──
-    async getSession(): Promise<Session | null> {
-      const { data } = await db().auth.getSession();
-      const user = data.session?.user;
-      return user ? { userId: user.id, email: user.email ?? '', displayName: null } : null;
-    },
+    getSession: loadSession,
 
     async requestSignInCode(email) {
       const clean = email.trim().toLowerCase();
@@ -315,8 +439,9 @@ export function createRealApi(): HikeSafeApi {
     },
 
     async signOut() {
-      const { data } = await db().auth.getSession();
-      if (data.session) await AsyncStorage.removeItem(contactsCacheKey(data.session.user.id)).catch(() => {});
+      const session = await loadSession();
+      if (session) await AsyncStorage.removeItem(contactsCacheKey(session.userId)).catch(() => {});
+      await AsyncStorage.removeItem(IDENTITY_KEY).catch(() => {});
       await db().auth.signOut();
     },
 
@@ -326,7 +451,10 @@ export function createRealApi(): HikeSafeApi {
       const key = contactsCacheKey(userId);
       try {
         // Works before and after the Telegram migration: without it, Telegram simply stays off.
-        let result: Result = await db().from('trusted_contacts').select(CONTACT_COLUMNS).order('created_at');
+        let result: Result = await withTimeout(
+          Promise.resolve(db().from('trusted_contacts').select(CONTACT_COLUMNS).order('created_at')),
+          SERVER_TIMEOUT_MS,
+        );
         if (isMissingColumn(result)) result = await db().from('trusted_contacts').select(CONTACT_COLUMNS_BEFORE_TELEGRAM).order('created_at');
         const contacts = (check(result, 'Load contacts') as ContactRow[]).map(toContact);
         await AsyncStorage.setItem(key, JSON.stringify(contacts)).catch(() => {});
@@ -398,7 +526,9 @@ export function createRealApi(): HikeSafeApi {
         await db().from('hikes').update({ status: 'CANCELLED' }).eq('id', row.id).eq('status', 'ACTIVE');
         throw e;
       }
-      return toHike(row);
+      const hike = toHike(row);
+      await (await getHikeStore()).put(newRecord(hike, userId)); // the phone's copy, for offline use
+      return hike;
     },
 
     async finishHike(hikeId) {
@@ -421,16 +551,23 @@ export function createRealApi(): HikeSafeApi {
 
     async listPastHikes() {
       await requireUserId();
-      const rows = check(
-        await db()
-          .from('hikes')
-          .select('id, destination, route, started_at, planned_return_at, status')
-          .in('status', ['COMPLETED', 'CANCELLED'])
-          .order('started_at', { ascending: false })
-          .limit(50),
-        'Load past hikes',
-      ) as HikeRow[];
-      return rows.map(toHike);
+      try {
+        const rows = check(
+          await withTimeout(
+            Promise.resolve(db()
+              .from('hikes')
+              .select('id, destination, route, started_at, planned_return_at, status')
+              .in('status', ['COMPLETED', 'CANCELLED'])
+              .order('started_at', { ascending: false })
+              .limit(50)),
+            SERVER_TIMEOUT_MS,
+          ),
+          'Load past hikes',
+        ) as HikeRow[];
+        return rows.map(toHike);
+      } catch {
+        return []; // offline: the history is not needed to plan or to get help
+      }
     },
 
     // ── Live hike ──
@@ -453,9 +590,9 @@ export function createRealApi(): HikeSafeApi {
     },
 
     async sendSos(hikeId) {
-      const hike = await fetchHike(hikeId);
-      if (hike.status !== 'ACTIVE') throw new ApiError('NOT_FOUND', 'This hike is already closed.');
+      // No server call first: the SOS is stored on the phone inside syncStatus, then uploaded.
       const status = await syncStatus(hikeId, { sos: true });
+      if (status.hike.status !== 'ACTIVE') throw new ApiError('NOT_FOUND', 'This hike is already closed.');
       if (!status.incident) throw new Error('SOS could not be recorded.');
       return status.incident;
     },

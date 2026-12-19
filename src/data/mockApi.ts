@@ -151,6 +151,9 @@ function buildStatus(stored: Hike): LiveStatus {
     incident,
     network: offline ? 'OFFLINE' : 'ONLINE',
     queuedEvents: offline ? 12 : 0,
+    // The demo SOS made offline never reached the "server" until the network comes back.
+    sosPending: offline && state.sos.has(hike.id) && incident !== null &&
+      (incident.delivery === 'LOCAL_ONLY' || incident.delivery === 'QUEUED_OFFLINE'),
     lastFixAt: track.at(-1)?.timestamp ?? null,
     track,
   };
