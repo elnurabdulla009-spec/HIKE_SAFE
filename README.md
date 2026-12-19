@@ -231,8 +231,7 @@ the hiker always sees it). Recording stops with "I'm back safe". Nobody is track
 - Expo Go cannot record in the background: there the app records only while it is open (for quick tests).
   The web demo records nothing (`*.web.ts` stubs). Phones also keep the language and other settings across
   restarts (`src/lib/nativeStorage.ts`, SQLite key/value store).
-- Not yet: uploading the phone's fixes to Supabase, "I'm back safe" without network, and deleting old GPS
-  points (retention). See "Without network (stage 5)".
+- The fixes are uploaded to Supabase (stage 5): see "Without network (stage 5)" and "GPS retention".
 
 ### How to test it
 
@@ -263,9 +262,31 @@ In the mountains there is often no network. The live screen and its **SOS / Call
   (`src/data/realApiCore.ts`, no Expo imports) is tested in node against a fake server that is online,
   offline or hanging (`realApiCore.test.ts`). `realApi.ts` only wires the phone's parts.
 
+- **GPS fixes** recorded without network wait on the phone and are uploaded when the server answers again
+  (by the live screen, and about once a minute by the background GPS task, also with the screen off). Each fix
+  keeps the id the phone gave it, so an upload that is repeated never creates duplicates. The live screen counts
+  what the server does not have yet ("queued").
+- **"I'm back safe" without network** stops GPS and closes the hike on the phone at once. The server is told the
+  next time the app is opened with network (the last fixes first). Until then the home screen warns: the server does not know
+  yet, so the contact may still get an overdue alert; tell your contact yourself.
+
 **Test on a phone:** start a hike online, turn on airplane mode, close the app completely, open it again: the
 live screen appears within a few seconds. Hold SOS 3 s → confirm → "saved on this phone", three buttons.
 Turn airplane mode off: within about a minute the screen says SOS is active (sent to the server).
+
+## GPS retention (privacy)
+
+Location history is sensitive, so it is kept for **30 days** (`src/domain/retention.ts`), on the server and on
+the phone. Never deleted while the hike is still active, while its incident is OPEN on the server, or while the
+phone still has something for the server (SOS, "I'm back safe").
+
+- Phone: once per app start, old fixes and old closed hikes are deleted from SQLite.
+- Server: migration `20261220000000_gps_retention.sql` adds `purge_old_location_points()` (only the server may
+  run it). Run the migration in the SQL Editor, then schedule it once a day:
+
+```sql
+select cron.schedule('purge-old-gps', '17 3 * * *', $$select public.purge_old_location_points()$$);
+```
 
 ## Testing the database rules
 
