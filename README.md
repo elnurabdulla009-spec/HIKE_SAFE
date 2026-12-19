@@ -14,7 +14,7 @@ HIKE SAFE is a mobile app for hikers in the Almaty mountains. Before a hike, the
 | 2 | Sign-in, trusted contacts, hike plan form (backend: `realApi` ✅, screens ⏳) | ⏳ in progress |
 | 3 | Real background GPS → local SQLite → offline sync queue | |
 | 4 | Live risk screen, manual SOS, finish hike | |
-| 5 | Server: overdue check every minute + Telegram alert to contact | ✅ code + tests, ⏳ deploy (see "Telegram alerts") |
+| 5 | Server: overdue check every minute + Telegram alert to contact | ✅ deployed 2026-12-20 (bot `@hikesafe_almaty_bot`, cron every minute) |
 | 6 | Real-device field tests (battery, GPS gaps), store builds | |
 
 ## Safety rules
@@ -145,16 +145,25 @@ Only the project owner does this. The app password is typed **only** into the Su
    | Port | `465` |
    | Username | the project Gmail |
    | Password | the 16-letter app password (no spaces) |
-3. **Authentication → Emails → Templates**: put `{{ .Token }}` into **both** templates, *Magic Link* (returning users)
-   and *Confirm signup* (the very first sign-in of a new email):
+3. **Authentication → Sign In / Providers → Email**: turn **Confirm email** **OFF**.
+   Why: with it ON, a brand-new email gets the *Confirm signup* email, and on our project that kept arriving as the
+   default email with a link even after the template was edited, so a new user had no code to type. With it OFF,
+   new and returning users both get the *Magic Link* email (called *Magic link or OTP* in newer dashboards).
+   This is still safe: typing the 6-digit code from that email proves the person owns the address.
+   On the same page: *Email OTP Length* = `6` (the app field takes 6 digits), *Email OTP Expiration* = `3600`.
+4. **Authentication → Emails → Templates → Magic Link**: put `{{ .Token }}` into the body (this is the code):
    ```html
    <h2>Your HIKE SAFE code</h2>
    <p>Enter this code in the app: <strong>{{ .Token }}</strong></p>
    <p>It works for 1 hour. If you did not request it, ignore this email.</p>
    ```
-4. **Authentication → Sign In / Providers → Email**: *Email OTP Length* = `6` (the app field takes 6 digits),
-   *Email OTP Expiration* = `3600`.
+   Putting the same text into *Confirm signup* does no harm, but with Confirm email OFF it is not used.
 5. **Authentication → Rate Limits**: *emails per hour* = `30` is enough for the team and the field test.
+
+If the email does not come: the app shows an error and Supabase **Logs → Auth** says
+*Error sending confirmation email* (HTTP 500) → the Gmail app password is wrong or was revoked: make a new one (step 1)
+and type it into SMTP Settings again. If an email arrives with a link and no code, check step 3 (Confirm email OFF)
+and the *Magic Link* template (step 4).
 
 ### Check it on a phone (Expo Go)
 
@@ -163,7 +172,7 @@ npm run start:real
 ```
 
 Install **Expo Go** from the Play Store, keep the phone on the same Wi-Fi as the Mac, scan the QR code.
-Sign in with a real email, enter the code from the email, add a trusted contact, start and finish a hike.
+Sign in with a real email (a new one works too), enter the 6-digit code from the email, add a trusted contact, start and finish a hike.
 In Supabase **Table Editor**, `trusted_contacts` and `hikes` now have rows with your `user_id`.
 Row Level Security means a second account sees none of them (checked automatically by `supabase/tests/rls_test.sql`).
 
