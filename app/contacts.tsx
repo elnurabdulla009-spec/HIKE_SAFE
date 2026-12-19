@@ -5,6 +5,7 @@ import { api, ApiError, type TrustedContact } from '../src/data/index.ts';
 import { mockApi, mockControls } from '../src/data/mockApi.ts';
 import { Body, Button, Card, ErrorText, Field, Screen, Title, colors } from '../src/components/ui.tsx';
 import { useSignedIn } from '../src/components/useSignedIn.ts';
+import { formatKzPhoneInput, isKzPhone } from '../src/domain/phone.ts';
 import { apiErrorText, useI18n, type Strings } from '../src/i18n/index.ts';
 
 /** The invitation the hiker sends to the contact (WhatsApp, SMS, Telegram… whatever they use). */
@@ -52,10 +53,14 @@ export default function Contacts() {
   useEffect(() => { if (signedIn) reload(); }, [signedIn]);
 
   async function add() {
+    if (!isKzPhone(phone)) {
+      setError(t.contacts.phoneInvalid);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await api.addContact({ name, phone: phone.replace(/[\s()-]/g, '') });
+      await api.addContact({ name, phone });
       setName('');
       setPhone('+7');
       await reload();
@@ -85,7 +90,8 @@ export default function Contacts() {
 
       <View style={{ gap: 12 }}>
         <Field label={t.contacts.name} value={name} onChangeText={setName} placeholder={t.contacts.namePlaceholder} />
-        <Field label={t.contacts.phone} value={phone} onChangeText={setPhone} placeholder="+77011234567" keyboardType="phone-pad" />
+        <Field label={t.contacts.phone} value={phone}
+          onChangeText={(v) => setPhone(formatKzPhoneInput(v))} placeholder="+77011234567" keyboardType="phone-pad" />
         <ErrorText message={error} />
         <Button title={t.contacts.save} busy={busy} onPress={add} />
       </View>

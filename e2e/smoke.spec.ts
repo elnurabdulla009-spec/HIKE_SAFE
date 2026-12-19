@@ -361,13 +361,22 @@ test('wrong sign-in code shows a red error', async ({ page }) => {
   await shot(page, 'err-01-wrong-code');
 });
 
-test('phone without +7 shows a red error', async ({ page }) => {
+test('phone field keeps the Kazakhstan format', async ({ page }) => {
+  await signIn(page);
+  await button(page, 'Add trusted contact').click();
+  const phone = page.getByPlaceholder('+77011234567');
+  // A local 8... number becomes +7..., and extra digits are cut off.
+  await phone.fill('8701123456799999');
+  await expect(phone).toHaveValue('+77011234567');
+});
+
+test('too short phone shows a red error', async ({ page }) => {
   await signIn(page);
   await button(page, 'Add trusted contact').click();
   await page.getByPlaceholder('e.g. Aigerim (sister)').fill('Aigerim');
-  await page.getByPlaceholder('+77011234567').fill('87011234567');
+  await page.getByPlaceholder('+77011234567').fill('+770112');
   await button(page, 'Save contact').click();
-  const error = page.getByText(/Phone must look like/);
+  const error = page.getByText(/Enter a Kazakhstan number/);
   await expect(error).toBeVisible();
   await expect(error).toHaveCSS('color', RED);
   await shot(page, 'err-02-bad-phone');
