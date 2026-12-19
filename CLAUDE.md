@@ -120,7 +120,8 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
   The web demo stays on the mock.
 - Stage 0 (`frontend/kz-phone`): Kazakhstan phone format. Waiting for merge.
 - Stage 1 (`backend/real-backend-android`, on top of stage 0): `npm run start:real` (Expo Go on the real backend),
-  README "Real backend on an Android phone": Gmail SMTP + `{{ .Token }}` in Magic Link AND Confirm signup, OTP length 6.
+  README "Real backend on an Android phone": Gmail SMTP + `{{ .Token }}` in the Magic Link template, OTP length 6, **Confirm email OFF** (the Confirm signup
+  email kept arriving as a link; now new users get the Magic Link code email too). Live since 2026-12-19.
   Needs Elnur: project Gmail + app password typed into Supabase. Then sign in on a phone.
 - Stage 2b/2c (`frontend/sos-actions`, on top of stage 1): after a confirmed SOS the live screen saves the SOS first
   (10 s timeout), THEN shows "Call 112" / "Call <contact>" / "SMS <contact>" (`src/components/EmergencyActions.tsx`).
@@ -149,5 +150,8 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
   (notifications.kind 'SOS', migration `20261221000000_sos_after_alert.sql`: trigger clears contact_notified_at when
   MANUAL_SOS is added; the job sets it again). Phone: `offlineStep` never shows CONTACT_NOTIFIED for a new SOS.
   README "Telegram alerts" = step-by-step deploy (secrets via `read -rs`, never on screen). Field test checklist
-  `docs/field-test.md`, defense plan A/B/C/D `docs/defense-demo.md` (Kazakh).
+  `docs/field-test.md`, defense plan A/B/C/D `docs/defense-demo.md` (Kazakh). Merged (PR #14).
+- Live since 2026-12-20: Telegram deployed (bot `@hikesafe_almaty_bot`, both functions, webhook OK, hand test
+  `{"alertsSent":0,"backSafeSent":0,"failed":0}`), pg_cron `notify-contacts` = job 3 (every minute), `purge-old-gps` = job 2.
+  `EXPO_PUBLIC_TELEGRAM_BOT` set in EAS preview. Next: APK build → field test (`docs/field-test.md`).
 - DB tests without psql: Docker `postgres:15-alpine`, run auth_stub + all migrations + rls_test.sql.
