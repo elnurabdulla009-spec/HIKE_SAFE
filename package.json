@@ -2,7 +2,7 @@
   "name": "hike-safe",
   "version": "0.1.0",
   "private": true,
-  "main": "expo-router/entry",
+  "main": "index.js",
   "scripts": {
     "start": "expo start",
     "start:real": "EXPO_PUBLIC_API=real expo start",

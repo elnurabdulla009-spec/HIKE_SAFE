@@ -130,4 +130,9 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
   Supabase URL/key come from EAS environment variables (preview). Keystore stays on Expo's servers. `app.json`
   blocks CALL_PHONE/SEND_SMS/READ_SMS/etc.; icon `assets/icon.png` (from `public/icons/icon.svg`).
   Needs Elnur: Expo account, `eas-cli login` + `init`, env vars, first build. README "Android app (APK)".
+- Stage 4 (`backend/background-gps-v2`, on top of stage 3; replaces the old `backend/background-gps`): background
+  GPS → SQLite (`src/lib/locationTask.ts`, `src/data/local/`), entry `index.js`, `.web.ts` stubs keep the web demo
+  free of SQLite/TaskManager. Battery profiles in `src/domain/tracking.ts` (distance filter 0 on purpose).
+  `realApi` merges local + server fixes, passes the battery level. Expo Go: foreground-only recording.
+  Needs: 30-min screen-off walk on a real phone; emulator test needs Android Studio.
 - DB tests without psql: Docker `postgres:15-alpine`, run auth_stub + all migrations + rls_test.sql.
