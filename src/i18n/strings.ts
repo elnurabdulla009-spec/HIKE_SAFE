@@ -40,6 +40,7 @@ const en = {
     signIn: 'Sign in',
     otherEmail: 'Use another email',
     demoHint: 'Demo version: any email works, the code is 123456.',
+    realHint: 'The email comes from HIKE SAFE within a minute. Not there? Check the Spam folder. The code works for 1 hour.',
   },
   home: {
     title: 'Ready for a hike?',
@@ -293,6 +294,7 @@ const ru: Strings = {
     signIn: 'Войти',
     otherEmail: 'Другая почта',
     demoHint: 'Демо-версия: подойдёт любая почта, код 123456.',
+    realHint: 'Письмо от HIKE SAFE придёт в течение минуты. Нет письма? Проверьте папку «Спам». Код действует 1 час.',
   },
   home: {
     title: 'Готовы к походу?',
@@ -518,6 +520,8 @@ const ru: Strings = {
     'Destination is required.': 'Укажите, куда вы идёте.',
     'Return time must be in the future.': 'Время возвращения должно быть в будущем.',
     'This hike is already closed.': 'Этот поход уже завершён.',
+    'Could not send the code. Try again in a minute.': 'Не удалось отправить код. Попробуйте через минуту.',
+    'Wrong or expired code.': 'Неверный или просроченный код.',
   },
 };
 
@@ -555,6 +559,7 @@ const kk: Strings = {
     signIn: 'Кіру',
     otherEmail: 'Басқа пошта',
     demoHint: 'Демо нұсқа: кез келген пошта жарайды, код — 123456.',
+    realHint: 'HIKE SAFE хаты бір минут ішінде келеді. Хат жоқ па? «Спам» қалтасын қараңыз. Код 1 сағат жарамды.',
   },
   home: {
     title: 'Жорыққа дайынсыз ба?',
@@ -780,6 +785,8 @@ const kk: Strings = {
     'Destination is required.': 'Қайда баратыныңызды жазыңыз.',
     'Return time must be in the future.': 'Оралу уақыты болашақта болуы керек.',
     'This hike is already closed.': 'Бұл жорық аяқталған.',
+    'Could not send the code. Try again in a minute.': 'Кодты жіберу мүмкін болмады. Бір минуттан кейін қайталаңыз.',
+    'Wrong or expired code.': 'Код қате немесе мерзімі өтіп кеткен.',
   },
 };
 
