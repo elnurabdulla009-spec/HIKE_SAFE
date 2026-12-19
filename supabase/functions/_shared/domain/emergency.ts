@@ -1,0 +1,164 @@
+// Emergency actions on the hiker's own phone: call 112, call the contact, backup SMS.
+// Pure TypeScript (no React, no Expo) so the wording and the numbers are unit-tested.
+//
+// The app NEVER calls or texts by itself. These helpers only build what the phone's dialer
+// (`tel:`) and Messages app get pre-filled with; the hiker taps Call / Send.
+//
+// RULE 01: a position is always "last known at HH:MM", never "here now" and never "stopped".
+// RULE 04: an SMS the hiker opened is not a confirmed delivery. The app can never know if it
+//          was sent, so it never shows "contact notified" for an SMS.
+import { osmLink } from './route.ts';
+import type { LatLng } from './types.ts';
+
+/** Kazakhstan's single emergency number (police, fire, ambulance, rescue). */
+export const EMERGENCY_NUMBER = '112';
+
+export type EmergencyLang = 'en' | 'ru' | 'kk';
+
+/** Why the hiker sends the backup SMS. */
+export type SmsReason = 'SOS' | 'LATE' | 'OFFLINE';
+
+export interface LastFix extends LatLng {
+  /** Epoch ms of the fix. */
+  timestamp: number;
+  /** Metres, or null if the phone did not say. */
+  accuracy: number | null;
+}
+
+export interface BackupSmsInput {
+  reason: SmsReason;
+  destination: string;
+  plannedReturnAt: number;
+  /** Minutes after the planned return (> 0 = late). */
+  minutesLate: number;
+  /** The last usable GPS fix, or null when the phone never had one. */
+  lastFix: LastFix | null;
+  lang: EmergencyLang;
+  /** Formats a clock time; injectable so tests do not depend on the time zone. */
+  formatTime?: (ms: number) => string;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const clock = (ms: number) => {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+/**
+ * `tel:` / `sms:` address for a phone number: keeps a leading + and the digits only.
+ * Returns null when nothing dialable is left (the UI then hides the button).
+ */
+export function dialable(phone: string | null | undefined): string | null {
+  if (!phone) return null;
+  const trimmed = phone.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length < 3) return null;
+  return (trimmed.startsWith('+') ? '+' : '') + digits;
+}
+
+/** URL that opens the dialer with the number filled in. The hiker still has to tap Call. */
+export function telUrl(phone: string): string | null {
+  const n = dialable(phone);
+  return n ? `tel:${n}` : null;
+}
+
+/**
+ * URL that opens Messages with the number and text filled in (fallback when expo-sms is not
+ * available). Android reads `?body=`.
+ */
+export function smsUrl(phone: string, body: string): string | null {
+  const n = dialable(phone);
+  return n ? `sms:${n}?body=${encodeURIComponent(body)}` : null;
+}
+
+interface SmsWords {
+  head: Record<SmsReason, string>;
+  hike: (dest: string) => string;
+  planned: (time: string) => string;
+  late: (dur: string) => string;
+  noNet: string;
+  position: (time: string, acc: string) => string;
+  accuracy: (m: number) => string;
+  noPosition: string;
+  ask: string;
+  h: string;
+  min: string;
+}
+
+const WORDS: Record<EmergencyLang, SmsWords> = {
+  en: {
+    head: { SOS: 'HIKE SAFE SOS: I need help.', LATE: 'HIKE SAFE: I am late.', OFFLINE: 'HIKE SAFE: I have no internet.' },
+    hike: (d) => `Hike: ${d}.`,
+    planned: (t) => `Planned return ${t}.`,
+    late: (d) => `Now ${d} late.`,
+    noNet: 'App alerts may not reach you.',
+    position: (t, acc) => `Last known position at ${t}${acc}:`,
+    accuracy: (m) => ` (±${m} m)`,
+    noPosition: 'Position unknown (no GPS fix).',
+    ask: 'Call me. If I do not answer, call 112.',
+    h: 'h',
+    min: 'min',
+  },
+  ru: {
+    head: { SOS: 'HIKE SAFE SOS: мне нужна помощь.', LATE: 'HIKE SAFE: я опаздываю.', OFFLINE: 'HIKE SAFE: у меня нет интернета.' },
+    hike: (d) => `Маршрут: ${d}.`,
+    planned: (t) => `Планировал(а) вернуться в ${t}.`,
+    late: (d) => `Опаздываю на ${d}.`,
+    noNet: 'Уведомления из приложения могут не дойти.',
+    position: (t, acc) => `Последнее известное место в ${t}${acc}:`,
+    accuracy: (m) => ` (±${m} м)`,
+    noPosition: 'Местоположение неизвестно (нет GPS).',
+    ask: 'Позвони мне. Если не отвечу, звони 112.',
+    h: 'ч',
+    min: 'мин',
+  },
+  kk: {
+    head: { SOS: 'HIKE SAFE SOS: маған көмек керек.', LATE: 'HIKE SAFE: мен кешігіп жатырмын.', OFFLINE: 'HIKE SAFE: менде интернет жоқ.' },
+    hike: (d) => `Маршрут: ${d}.`,
+    planned: (t) => `${t}-де оралуды жоспарладым.`,
+    late: (d) => `${d} кешіктім.`,
+    noNet: 'Қосымшадан хабар жетпеуі мүмкін.',
+    position: (t, acc) => `Соңғы белгілі орным ${t}${acc}:`,
+    accuracy: (m) => ` (±${m} м)`,
+    noPosition: 'Орным белгісіз (GPS жоқ).',
+    ask: 'Маған қоңырау шал. Жауап бермесем, 112-ге қоңырау шал.',
+    h: 'сағ',
+    min: 'мин',
+  },
+};
+
+function duration(w: SmsWords, minutes: number): string {
+  const m = Math.max(1, Math.round(minutes));
+  return m >= 60 ? `${Math.floor(m / 60)} ${w.h} ${m % 60} ${w.min}` : `${m} ${w.min}`;
+}
+
+/**
+ * The backup SMS the hiker sends from their own phone (first person: the contact sees the
+ * hiker's number as the sender). Short on purpose: Cyrillic SMS segments hold only 70 characters.
+ */
+export function buildBackupSms(i: BackupSmsInput): string {
+  const w = WORDS[i.lang];
+  const t = i.formatTime ?? clock;
+  const parts: string[] = [w.head[i.reason], w.hike(i.destination), w.planned(t(i.plannedReturnAt))];
+  if (i.minutesLate > 0) parts.push(w.late(duration(w, i.minutesLate)));
+  if (i.reason === 'OFFLINE') parts.push(w.noNet);
+  if (i.lastFix) {
+    const acc = i.lastFix.accuracy !== null ? w.accuracy(Math.round(i.lastFix.accuracy)) : '';
+    parts.push(`${w.position(t(i.lastFix.timestamp), acc)} ${osmLink(i.lastFix)}`);
+  } else {
+    parts.push(w.noPosition);
+  }
+  parts.push(w.ask);
+  return parts.join(' ');
+}
+
+/**
+ * When the live screen offers the backup SMS outside SOS: the hiker is late, or the phone has
+ * no internet (so the server and Telegram may not hear from it). SOS shows it in its own panel.
+ */
+export function backupSmsReason(i: { sosActive: boolean; minutesLate: number; offline: boolean }): SmsReason | null {
+  if (i.sosActive) return 'SOS';
+  if (i.minutesLate > 0) return 'LATE';
+  if (i.offline) return 'OFFLINE';
+  return null;
+}

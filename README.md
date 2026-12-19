@@ -236,6 +236,29 @@ Quick presets (`mockControls.setScenario`) remain for Pilot mode and tests.
   app"). It opens full screen with the HIKE SAFE icon (`public/manifest.webmanifest`, `public/icons/`).
 - The native app runs in Expo Go (`npx expo start`, scan the QR code). Background GPS needs a development build.
 
+## After SOS: call 112, call or SMS the contact
+
+SOS needs a 3 s hold and a confirmation (rule 5). Then the app first saves the SOS (incident + queued alert; it waits
+at most 10 s), and only THEN shows three large buttons:
+
+- **Call 112**: opens the phone's dialer with 112 filled in. The hiker taps Call. While testing, never press Call.
+- **Call <contact>**: the same with the contact's number.
+- **SMS <contact>**: opens Messages with the number and a ready text (`expo-sms`). The hiker taps Send.
+
+The app has no `CALL_PHONE` or `SEND_SMS` permission, so it can never call or text by itself, and it says so next to
+the buttons. An SMS needs only mobile signal, no internet, and also reaches contacts without Telegram. The app cannot
+see whether the SMS was sent, so it says "SMS opened — check it was sent", never "contact notified" (rule 4).
+If saving the SOS failed (no network), the buttons still appear, with "your contact has NOT been told by the app".
+
+The same SMS button appears on the live screen as a backup when the hiker is late or offline.
+The text (`src/domain/emergency.ts`, unit-tested, EN/RU/KK, in the app's language) is written in the first person,
+because it is sent from the hiker's own phone:
+
+> HIKE SAFE SOS: I need help. Hike: Kok-Zhailau. Planned return 15:00. Last known position at 13:40 (±12 m):
+> https://www.openstreetmap.org/?mlat=… Call me. If I do not answer, call 112.
+
+The contact list is kept on the phone (last list seen online), so the numbers are there without network.
+
 ## Telegram alerts for trusted contacts
 
 How it works:

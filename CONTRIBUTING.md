@@ -64,4 +64,5 @@ These come from the project defense. Do not break them in the UI either:
 3. **Resolved means resolved.**
 4. **A queue is not a rescue.** Never show "Contact notified" unless `incident.delivery === 'CONTACT_NOTIFIED'`. "Queued" and "Sent" are different states and need different wording.
 5. SOS always asks for confirmation before sending.
-6. The app must say clearly that it does **not** call 112.
+6. The app must say clearly that it does **not** call 112. It never calls or texts by itself: the SOS buttons only
+   open the phone's dialer or Messages with the number filled in, and the hiker taps Call / Send.
