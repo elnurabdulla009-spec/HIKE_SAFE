@@ -56,7 +56,8 @@ function callable(contacts: TrustedContact[]): (TrustedContact & { phone: string
 }
 
 /** The full set after a confirmed SOS: 112, then each contact's call + SMS. */
-export function EmergencyActions({ contacts, smsBody }: { contacts: TrustedContact[]; smsBody: string }) {
+/** contacts: null = the list could not be loaded (offline, nothing cached). 112 always works. */
+export function EmergencyActions({ contacts, smsBody }: { contacts: TrustedContact[] | null; smsBody: string }) {
   const { t } = useI18n();
   const [smsOpened, setSmsOpened] = useState<Record<string, boolean>>({});
   const [failed, setFailed] = useState<string | null>(null);
@@ -71,25 +72,26 @@ export function EmergencyActions({ contacts, smsBody }: { contacts: TrustedConta
     <View style={{ gap: 10 }}>
       <BigButton label={t.emergency.call112} tone="red" onPress={() => call(EMERGENCY_NUMBER)} />
       <Body muted>{t.emergency.dialerNote}</Body>
-      {callable(contacts).map((c) => (
+      {callable(contacts ?? []).map((c) => (
         <View key={c.id} style={{ gap: 10 }}>
           <BigButton label={t.emergency.callContact(c.name)} tone="forest" onPress={() => call(c.phone)} />
           <BigButton label={t.emergency.smsContact(c.name)} tone="outline" onPress={() => sms(c.id, c.phone)} />
           {smsOpened[c.id] && <Body>{t.emergency.smsOpened}</Body>}
         </View>
       ))}
-      {callable(contacts).length === 0 && <Body muted>{t.emergency.noPhone}</Body>}
+      {contacts === null && <Body muted>{t.emergency.contactsUnavailable}</Body>}
+      {contacts !== null && callable(contacts).length === 0 && <Body muted>{t.emergency.noPhone}</Body>}
       {failed && <Body>{t.emergency.openFailed(failed)}</Body>}
     </View>
   );
 }
 
 /** Backup only: SMS to each contact (live screen, when late or without internet). */
-export function BackupSms({ contacts, smsBody }: { contacts: TrustedContact[]; smsBody: string }) {
+export function BackupSms({ contacts, smsBody }: { contacts: TrustedContact[] | null; smsBody: string }) {
   const { t } = useI18n();
   const [smsOpened, setSmsOpened] = useState<Record<string, boolean>>({});
   const [failed, setFailed] = useState<string | null>(null);
-  const list = callable(contacts);
+  const list = callable(contacts ?? []);
   if (list.length === 0) return null;
   return (
     <View style={{ gap: 10 }}>

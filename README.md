@@ -231,7 +231,9 @@ the hiker always sees it). Recording stops with "I'm back safe". Nobody is track
   The web demo records nothing (`*.web.ts` stubs). Phones also keep the language and other settings across
   restarts (`src/lib/nativeStorage.ts`, SQLite key/value store).
 - Not yet (stage 5): uploading the phone's fixes to Supabase, the offline queue for hikes/SOS/incidents,
-  and deleting old GPS points (retention).
+  and deleting old GPS points (retention). **Until then the live screen still needs the network to load the hike
+  and its incident**: recording works offline, but the screen (and its SOS buttons) can only show what it loaded
+  while online. Stage 5 makes the live screen work fully offline.
 
 ### How to test it
 
@@ -337,8 +339,8 @@ The same SMS button appears on the live screen as a backup when the hiker is lat
 The text (`src/domain/emergency.ts`, unit-tested, EN/RU/KK, in the app's language) is written in the first person,
 because it is sent from the hiker's own phone:
 
-> HIKE SAFE SOS: I need help. Hike: Kok-Zhailau. Planned return 15:00. Last known position at 13:40 (±12 m):
-> https://www.openstreetmap.org/?mlat=… Call me. If I do not answer, call 112.
+> HIKE SAFE SOS from Elnur: I need help. Hike: Kok-Zhailau. Planned return 15:00. Last known position at 13:40 (±12 m):
+> https://maps.google.com/?q=43.15751,77.05872 Call me. If I do not answer, call 112.
 
 The contact list is kept on the phone (last list seen online), so the numbers are there without network.
 

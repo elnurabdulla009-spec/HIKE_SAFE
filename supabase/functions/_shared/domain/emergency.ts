@@ -7,7 +7,6 @@
 // RULE 01: a position is always "last known at HH:MM", never "here now" and never "stopped".
 // RULE 04: an SMS the hiker opened is not a confirmed delivery. The app can never know if it
 //          was sent, so it never shows "contact notified" for an SMS.
-import { osmLink } from './route.ts';
 import type { LatLng } from './types.ts';
 
 /** Kazakhstan's single emergency number (police, fire, ambulance, rescue). */
@@ -27,6 +26,11 @@ export interface LastFix extends LatLng {
 
 export interface BackupSmsInput {
   reason: SmsReason;
+  /**
+   * Who is writing ("who" for the contact, in case they did not save the hiker's number).
+   * Same name the Telegram alert uses: profile name, else the email's first part. null = none.
+   */
+  hikerName: string | null;
   destination: string;
   plannedReturnAt: number;
   /** Minutes after the planned return (> 0 = late). */
@@ -36,6 +40,14 @@ export interface BackupSmsInput {
   lang: EmergencyLang;
   /** Formats a clock time; injectable so tests do not depend on the time zone. */
   formatTime?: (ms: number) => string;
+}
+
+/**
+ * Short map link for an SMS (every character counts: Cyrillic segments hold 70). Opens the map app
+ * on the contact's phone with a pin. Always labelled as the LAST KNOWN position, with its time.
+ */
+export function smsMapLink(p: LatLng): string {
+  return `https://maps.google.com/?q=${p.lat.toFixed(5)},${p.lng.toFixed(5)}`;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -73,6 +85,8 @@ export function smsUrl(phone: string, body: string): string | null {
 
 interface SmsWords {
   head: Record<SmsReason, string>;
+  /** The head with the hiker's name, e.g. "HIKE SAFE SOS from Elnur: I need help." */
+  named: (reason: SmsReason, name: string) => string;
   hike: (dest: string) => string;
   planned: (time: string) => string;
   late: (dur: string) => string;
@@ -88,6 +102,7 @@ interface SmsWords {
 const WORDS: Record<EmergencyLang, SmsWords> = {
   en: {
     head: { SOS: 'HIKE SAFE SOS: I need help.', LATE: 'HIKE SAFE: I am late.', OFFLINE: 'HIKE SAFE: I have no internet.' },
+    named: (r, n) => ({ SOS: `HIKE SAFE SOS from ${n}: I need help.`, LATE: `HIKE SAFE, ${n}: I am late.`, OFFLINE: `HIKE SAFE, ${n}: I have no internet.` })[r],
     hike: (d) => `Hike: ${d}.`,
     planned: (t) => `Planned return ${t}.`,
     late: (d) => `Now ${d} late.`,
@@ -101,6 +116,7 @@ const WORDS: Record<EmergencyLang, SmsWords> = {
   },
   ru: {
     head: { SOS: 'HIKE SAFE SOS: мне нужна помощь.', LATE: 'HIKE SAFE: я опаздываю.', OFFLINE: 'HIKE SAFE: у меня нет интернета.' },
+    named: (r, n) => ({ SOS: `HIKE SAFE SOS от ${n}: мне нужна помощь.`, LATE: `HIKE SAFE, ${n}: я опаздываю.`, OFFLINE: `HIKE SAFE, ${n}: у меня нет интернета.` })[r],
     hike: (d) => `Маршрут: ${d}.`,
     planned: (t) => `Планировал(а) вернуться в ${t}.`,
     late: (d) => `Опаздываю на ${d}.`,
@@ -114,6 +130,7 @@ const WORDS: Record<EmergencyLang, SmsWords> = {
   },
   kk: {
     head: { SOS: 'HIKE SAFE SOS: маған көмек керек.', LATE: 'HIKE SAFE: мен кешігіп жатырмын.', OFFLINE: 'HIKE SAFE: менде интернет жоқ.' },
+    named: (r, n) => ({ SOS: `HIKE SAFE SOS (${n}): маған көмек керек.`, LATE: `HIKE SAFE, ${n}: мен кешігіп жатырмын.`, OFFLINE: `HIKE SAFE, ${n}: менде интернет жоқ.` })[r],
     hike: (d) => `Маршрут: ${d}.`,
     planned: (t) => `${t}-де оралуды жоспарладым.`,
     late: (d) => `${d} кешіктім.`,
@@ -139,12 +156,14 @@ function duration(w: SmsWords, minutes: number): string {
 export function buildBackupSms(i: BackupSmsInput): string {
   const w = WORDS[i.lang];
   const t = i.formatTime ?? clock;
-  const parts: string[] = [w.head[i.reason], w.hike(i.destination), w.planned(t(i.plannedReturnAt))];
+  const name = i.hikerName?.trim();
+  const head = name ? w.named(i.reason, name) : w.head[i.reason];
+  const parts: string[] = [head, w.hike(i.destination), w.planned(t(i.plannedReturnAt))];
   if (i.minutesLate > 0) parts.push(w.late(duration(w, i.minutesLate)));
   if (i.reason === 'OFFLINE') parts.push(w.noNet);
   if (i.lastFix) {
     const acc = i.lastFix.accuracy !== null ? w.accuracy(Math.round(i.lastFix.accuracy)) : '';
-    parts.push(`${w.position(t(i.lastFix.timestamp), acc)} ${osmLink(i.lastFix)}`);
+    parts.push(`${w.position(t(i.lastFix.timestamp), acc)} ${smsMapLink(i.lastFix)}`);
   } else {
     parts.push(w.noPosition);
   }

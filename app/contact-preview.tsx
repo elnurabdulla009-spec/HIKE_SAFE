@@ -6,13 +6,9 @@ import { buildContactAlert } from '../src/domain/contactMessage.ts';
 import { useI18n } from '../src/i18n/index.ts';
 import { Body, Card, Screen, Title, colors } from '../src/components/ui.tsx';
 import { useSignedIn } from '../src/components/useSignedIn.ts';
+import { hikerName } from '../src/components/hikerName.ts';
 import { logPilot } from '../src/pilot/pilotLog.ts';
 
-/** The name the contact would see. The mock has no display name, so use the email's first part. */
-function hikerName(s: Session | null): string {
-  const raw = s?.displayName?.trim() || s?.email.split('@')[0] || 'Your hiker';
-  return raw.charAt(0).toUpperCase() + raw.slice(1);
-}
 
 // "What your contact sees": a PREVIEW of the alert text, built from the real hike data.
 // Safety rule 4: opening this screen sends nothing and never claims delivery.
@@ -62,7 +58,7 @@ export default function ContactPreview() {
           </Body>
           <Text accessibilityLabel="Alert message" style={{ fontSize: 17, lineHeight: 25, color: colors.text }}>
             {buildContactAlert({
-              hikerName: hikerName(session),
+              hikerName: hikerName(session) ?? 'Your hiker',
               contactName: c.name,
               destination: hike.destination,
               plannedReturnAt: hike.plannedReturnAt,

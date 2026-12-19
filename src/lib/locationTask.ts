@@ -23,6 +23,7 @@ import * as Battery from 'expo-battery';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
+import { PermissionsAndroid, Platform } from 'react-native';
 import { ApiError } from '../data/api.ts';
 import { getLocalDb, getPointSink } from '../data/local/db';
 import {
@@ -138,6 +139,16 @@ export async function requestTrackingPermissions(): Promise<void> {
       'Allow location "Always" so your hike is recorded while the screen is off.',
     );
   }
+  await requestNotificationPermission();
+}
+
+/**
+ * Android 13+: without this the "HIKE SAFE is recording your hike" notice is hidden, so the hiker
+ * would not SEE that tracking runs. Recording itself works either way, so a "no" does not block.
+ */
+async function requestNotificationPermission(): Promise<void> {
+  if (Platform.OS !== 'android' || Number(Platform.Version) < 33) return;
+  await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS).catch(() => null);
 }
 
 async function startWithProfile(hikeId: string, p: TrackingProfile): Promise<void> {
