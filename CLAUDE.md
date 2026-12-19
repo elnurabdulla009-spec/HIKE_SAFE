@@ -37,7 +37,8 @@ Stack: Expo SDK 58 (React Native, TypeScript, expo-router), Supabase (Postgres +
 3. Resolved means resolved. A closed hike never re-escalates (DB trigger).
 4. A queue is not a rescue. Show "contact notified" only when `delivery === 'CONTACT_NOTIFIED'`. Only the server sets `contact_notified_at`.
 5. SOS always asks for confirmation first.
-6. The UI says clearly that the app does not call 112.
+6. The UI says clearly that the app does not call 112. It never calls or texts by itself: after a confirmed SOS it
+   only opens the dialer (`tel:`) or Messages with the number filled in, and the hiker taps Call / Send.
 
 ## Security rules
 - Every new table gets RLS, least-privilege grants, and a test in `supabase/tests/rls_test.sql`.
@@ -121,4 +122,8 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
 - Stage 1 (`backend/real-backend-android`, on top of stage 0): `npm run start:real` (Expo Go on the real backend),
   README "Real backend on an Android phone": Gmail SMTP + `{{ .Token }}` in Magic Link AND Confirm signup, OTP length 6.
   Needs Elnur: project Gmail + app password typed into Supabase. Then sign in on a phone.
+- Stage 2b/2c (`frontend/sos-actions`, on top of stage 1): after a confirmed SOS the live screen saves the SOS first
+  (10 s timeout), THEN shows "Call 112" / "Call <contact>" / "SMS <contact>" (`src/components/EmergencyActions.tsx`).
+  Backup SMS card when late or offline. Text: `src/domain/emergency.ts` (EN/RU/KK, first person, tested).
+  `realApi.listContacts` keeps an offline copy (AsyncStorage) so the numbers are there without network.
 - DB tests without psql: Docker `postgres:15-alpine`, run auth_stub + all migrations + rls_test.sql.

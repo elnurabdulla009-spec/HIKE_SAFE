@@ -127,6 +127,9 @@ test('full demo journey: welcome → sign in → contact → plan → live → s
   await page.goBack();
   await expect(page.getByText(/has NOT been told yet/)).toBeVisible();
   await expect(page.getByText('Contact notified.')).toHaveCount(0);
+  // Late + offline: a backup SMS the hiker sends from their own phone (opens Messages, never "notified")
+  await expect(page.getByText('Backup: send your contact an SMS.')).toBeVisible();
+  await expect(button(page, 'SMS Aigerim')).toBeVisible();
   await shot(page, '09-offline-queued');
 
   // 8. What the contact would read
@@ -151,16 +154,22 @@ test('full demo journey: welcome → sign in → contact → plan → live → s
   await expect(page.getByText('Send SOS to your trusted contact now?')).toHaveCount(0);
   await button(page, 'SOS').click({ delay: 3_400 }); // press, hold 3.4 s, release
   await expect(page.getByText('Send SOS to your trusted contact now?')).toBeVisible();
-  await expect(page.getByText('This does not call 112. If you can, call 112 yourself.')).toBeVisible();
+  await expect(page.getByText("HIKE SAFE does not call 112 for you. After SOS you get buttons that open your phone's dialer.")).toBeVisible();
   await button(page, 'Yes, send SOS').click();
   await expect(page.getByText(/SOS is active/)).toBeVisible();
   await expect(page.getByText('Contact notified.')).toHaveCount(0);
+  // Saved first, THEN the three big buttons. They only open the dialer / Messages (never pressed here).
+  await expect(button(page, 'Call 112')).toBeVisible();
+  await expect(button(page, 'Call Aigerim')).toBeVisible();
+  await expect(button(page, 'SMS Aigerim')).toBeVisible(); // one SMS button: the backup card is replaced by the SOS panel
+  await expect(page.getByText("HIKE SAFE does not call 112 for you. This opens your phone's dialer — tap Call.")).toBeVisible();
   await shot(page, '11-sos-active');
 
   // 10. Reload (F5) mid-hike: the hike, SOS and the simulated world are still there
   await page.reload();
   await expect(page.getByText('Big Almaty Lake', { exact: true })).toBeVisible();
   await expect(page.getByText(/SOS is active/)).toBeVisible();
+  await expect(button(page, 'Call 112')).toBeVisible();
   await expect(page.getByText(/^Location unknown · GPS signal lost/)).toBeVisible();
 
   // 11. Back safe → home, hike listed as finished

@@ -1,7 +1,7 @@
 import { Redirect, router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { api, ApiError, type LiveStatus } from '../src/data/index.ts';
+import { api, ApiError, type LiveStatus, type TrustedContact } from '../src/data/index.ts';
 import { mockApi, mockControls } from '../src/data/mockApi.ts';
 import { clockTime } from '../src/domain/contactMessage.ts';
 import { Body, Button, Card, ErrorText, Screen, Title, colors } from '../src/components/ui.tsx';
@@ -13,6 +13,18 @@ import { RiskBreakdown, RiskChart } from '../src/components/RiskVisuals.tsx';
 import { HikeTimeline } from '../src/components/HikeTimeline.tsx';
 import { riskOverTime } from '../src/domain/riskSeries.ts';
 import { logPilot } from '../src/pilot/pilotLog.ts';
+import { BackupSms, EmergencyActions } from '../src/components/EmergencyActions.tsx';
+import { backupSmsReason, buildBackupSms, type SmsReason } from '../src/domain/emergency.ts';
+
+/** Saving the SOS must not keep the emergency buttons hidden for long (no network in the mountains). */
+const SOS_SAVE_TIMEOUT_MS = 10_000;
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    p.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+  });
+}
 
 // Safety rule 4: a queue is not a rescue. Only CONTACT_NOTIFIED says "notified" (t.delivery).
 
@@ -25,6 +37,12 @@ export default function Live() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lost, setLost] = useState(false);
+  const [contacts, setContacts] = useState<TrustedContact[]>([]);
+  // After the hiker confirmed SOS: did the app manage to save it? (null = no SOS attempt yet)
+  const [sosAttempt, setSosAttempt] = useState<{ saved: boolean } | null>(null);
+
+  // Loaded once, while there is usually still network; the real API also keeps an offline copy.
+  useEffect(() => { api.listContacts().then(setContacts, () => {}); }, []);
 
   useEffect(() => {
     if (!id) return;
@@ -74,6 +92,34 @@ export default function Live() {
 
   const { hike, evaluation: ev, incident, network, queuedEvents } = status;
   const level = { label: t.risk.levels[ev.level], color: LEVEL_COLOR[ev.level] };
+  const sosActive = ev.reasons.includes('MANUAL_SOS');
+  const smsBody = (reason: SmsReason) => buildBackupSms({
+    reason,
+    destination: hike.destination,
+    plannedReturnAt: hike.plannedReturnAt,
+    minutesLate: ev.minutesToReturn,
+    lastFix: status.track.at(-1) ?? null,
+    lang,
+  });
+  const backupReason = backupSmsReason({ sosActive: false, minutesLate: ev.minutesToReturn, offline: network === 'OFFLINE' });
+
+  // SOS: save it first (incident + queued alert), THEN show the call / SMS buttons, even if saving failed.
+  async function confirmAndSendSos() {
+    setBusy(true);
+    setError(null);
+    logPilot('SOS_CONFIRM');
+    let saved = false;
+    try {
+      await withTimeout(api.sendSos(hike.id), SOS_SAVE_TIMEOUT_MS);
+      saved = true;
+    } catch (e) {
+      if (e instanceof ApiError) setError(apiErrorText(t, e));
+    } finally {
+      setBusy(false);
+      setConfirmSos(false);
+      setSosAttempt({ saved });
+    }
+  }
 
   // Safety rule 1: unknown is not stationary.
   const where =
@@ -116,6 +162,11 @@ export default function Live() {
         <Card tone="warn"><Body>{t.live.offline(queuedEvents)}</Body></Card>
       )}
 
+      {/* Backup channel when the app alone may not be enough: late, or no internet. Never "notified" (rule 4). */}
+      {!sosActive && !sosAttempt && backupReason && (
+        <Card tone="warn"><BackupSms contacts={contacts} smsBody={smsBody(backupReason)} /></Card>
+      )}
+
       {incident && incident.status === 'OPEN' && (
         <Card tone={incident.delivery === 'CONTACT_NOTIFIED' ? 'ok' : 'danger'}>
           <Body>{t.live.alertTitle}</Body>
@@ -128,16 +179,20 @@ export default function Live() {
       <ErrorText message={error} />
 
       {/* Safety rule 5: SOS always asks first. */}
-      {ev.reasons.includes('MANUAL_SOS') ? (
+      {sosActive || sosAttempt ? (
         <Card tone="danger">
-          <Body>{t.live.sosActive}</Body>
+          <Body>{sosActive || sosAttempt?.saved ? t.live.sosActive : t.emergency.sosNotSaved}</Body>
+          <Text style={{ fontSize: 20, fontWeight: '700', color: colors.text }}>{t.emergency.title}</Text>
+          <EmergencyActions contacts={contacts} smsBody={smsBody('SOS')} />
+          {!sosActive && !sosAttempt?.saved && (
+            <Button title={t.live.sosYes} variant="secondary" busy={busy} onPress={confirmAndSendSos} />
+          )}
         </Card>
       ) : confirmSos ? (
         <Card tone="danger">
           <Body>{t.live.sosConfirm}</Body>
           <Body muted>{t.live.sosNo112}</Body>
-          <Button title={t.live.sosYes} variant="danger" busy={busy}
-            onPress={() => act(async () => { await api.sendSos(hike.id); logPilot('SOS_CONFIRM'); setConfirmSos(false); })} />
+          <Button title={t.live.sosYes} variant="danger" busy={busy} onPress={confirmAndSendSos} />
           <Button title={t.common.cancel} variant="secondary" onPress={() => { logPilot('SOS_CANCEL'); setConfirmSos(false); }} />
         </Card>
       ) : (

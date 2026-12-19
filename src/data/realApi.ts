@@ -9,6 +9,7 @@
 // - The anon/publishable key is public by design; RLS decides which rows a user sees.
 // - The device never sets `contact_notified_at`; a DB trigger enforces this.
 // ─────────────────────────────────────────────────────────────────────────────
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { uuidv4 } from '../lib/uuid.ts';
 import { applyEvaluation } from '../domain/incident.ts';
 import { evaluateRisk, usableSamples } from '../domain/risk.ts';
@@ -122,6 +123,12 @@ const toContact = (r: ContactRow): TrustedContact => ({
   telegramConnected: r.telegram_chat_id !== null,
   telegramLink: TELEGRAM_BOT && r.telegram_link_code ? `https://t.me/${TELEGRAM_BOT}?start=${encodeURIComponent(r.telegram_link_code)}` : null,
 });
+
+/**
+ * The last contact list seen online, kept on the phone: the SOS screen needs the contacts'
+ * numbers for "Call" / "SMS" exactly when there is no network. Per user, never shared.
+ */
+const contactsCacheKey = (userId: string) => `hikesafe.contacts.v1.${userId}`;
 
 /** Turns a Supabase/PostgREST error into an exception. Never leaks raw details to the UI. */
 function check<T>(result: { data: T; error: { message: string } | null }, what: string): T {
@@ -271,17 +278,28 @@ export function createRealApi(): HikeSafeApi {
     },
 
     async signOut() {
+      const { data } = await db().auth.getSession();
+      if (data.session) await AsyncStorage.removeItem(contactsCacheKey(data.session.user.id)).catch(() => {});
       await db().auth.signOut();
     },
 
     // ── Contacts ──
     async listContacts() {
-      await requireUserId();
-      // Works before and after the Telegram migration: without it, Telegram simply stays off.
-      let result: Result = await db().from('trusted_contacts').select(CONTACT_COLUMNS).order('created_at');
-      if (isMissingColumn(result)) result = await db().from('trusted_contacts').select(CONTACT_COLUMNS_BEFORE_TELEGRAM).order('created_at');
-      const rows = check(result, 'Load contacts') as ContactRow[];
-      return rows.map(toContact);
+      const userId = await requireUserId();
+      const key = contactsCacheKey(userId);
+      try {
+        // Works before and after the Telegram migration: without it, Telegram simply stays off.
+        let result: Result = await db().from('trusted_contacts').select(CONTACT_COLUMNS).order('created_at');
+        if (isMissingColumn(result)) result = await db().from('trusted_contacts').select(CONTACT_COLUMNS_BEFORE_TELEGRAM).order('created_at');
+        const contacts = (check(result, 'Load contacts') as ContactRow[]).map(toContact);
+        await AsyncStorage.setItem(key, JSON.stringify(contacts)).catch(() => {});
+        return contacts;
+      } catch (e) {
+        // Offline: the last list seen online is better than no numbers to call.
+        const cached = await AsyncStorage.getItem(key).catch(() => null);
+        if (cached) return JSON.parse(cached) as TrustedContact[];
+        throw e;
+      }
     },
 
     async addContact(input: NewContact) {
