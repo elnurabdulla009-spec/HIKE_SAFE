@@ -126,4 +126,8 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
   (10 s timeout), THEN shows "Call 112" / "Call <contact>" / "SMS <contact>" (`src/components/EmergencyActions.tsx`).
   Backup SMS card when late or offline. Text: `src/domain/emergency.ts` (EN/RU/KK, first person, tested).
   `realApi.listContacts` keeps an offline copy (AsyncStorage) so the numbers are there without network.
+- Stage 3 (`frontend/android-apk`, on top of 2b/2c): `eas.json` profile `preview` = APK + `EXPO_PUBLIC_API=real`;
+  Supabase URL/key come from EAS environment variables (preview). Keystore stays on Expo's servers. `app.json`
+  blocks CALL_PHONE/SEND_SMS/READ_SMS/etc.; icon `assets/icon.png` (from `public/icons/icon.svg`).
+  Needs Elnur: Expo account, `eas-cli login` + `init`, env vars, first build. README "Android app (APK)".
 - DB tests without psql: Docker `postgres:15-alpine`, run auth_stub + all migrations + rls_test.sql.
