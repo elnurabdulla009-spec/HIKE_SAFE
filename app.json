@@ -60,6 +60,12 @@
       ],
       "expo-status-bar"
     ],
-    "icon": "./assets/icon.png"
+    "icon": "./assets/icon.png",
+    "owner": "hike-safe",
+    "extra": {
+      "eas": {
+        "projectId": "a13ecc19-c377-452c-8108-5ab8758e2cc8"
+      }
+    }
   }
 }
