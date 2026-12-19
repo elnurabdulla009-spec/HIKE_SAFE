@@ -84,7 +84,11 @@ export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: numb
     // Which message each contact still needs: the first alert, or (it was sent before the SOS) the SOS update.
     const pending = contacts.flatMap((c): { c: ConnectedContact; kind: NotificationKind }[] => {
       const alert = row(c, 'ALERT');
-      if (!alert || alert.sentAt === null) return owed(alert) ? [{ c, kind: 'ALERT' }] : [];
+      if (!alert || alert.sentAt === null) {
+        if (owed(alert)) return [{ c, kind: 'ALERT' }];
+        // The first alert gave up (e.g. Telegram was down). An SOS still gets its own, fresh tries.
+        return isSos && owed(row(c, 'SOS')) ? [{ c, kind: 'SOS' }] : [];
+      }
       // The ALERT was delivered. An SOS row records "this contact was told about the SOS" (an ALERT
       // sent while the SOS was already known writes one too), so the SOS update goes out once.
       return isSos && owed(row(c, 'SOS')) ? [{ c, kind: 'SOS' }] : [];
@@ -124,14 +128,17 @@ export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: numb
         result.alertsSent++;
         await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind, attempts: (previous?.attempts ?? 0) + 1, sentAt: now, lastError: null });
         // This first alert already said "pressed SOS": no separate SOS update for this contact.
+        // Its own try: if only this marker fails, the alert above still counts as delivered.
         if (kind === 'ALERT' && isSos) {
-          await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind: 'SOS', attempts: 0, sentAt: now, lastError: null });
+          await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind: 'SOS', attempts: 0, sentAt: now, lastError: null })
+            .catch((e) => console.error('could not save the SOS marker:', errorText(e)));
         }
         // The pin is a bonus: if it fails, the alert text was still delivered.
         if (lastFix) await bot.sendLocation(c.telegramChatId, lastFix.lat, lastFix.lng).catch(() => {});
       } catch (e) {
         result.failed++;
-        await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind, attempts: (previous?.attempts ?? 0) + 1, sentAt: null, lastError: errorText(e) });
+        await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind, attempts: (previous?.attempts ?? 0) + 1, sentAt: null, lastError: errorText(e) })
+          .catch((e2) => console.error('could not log a failed send:', errorText(e2)));
       }
     }
     // contact_notified_at is cleared by a DB trigger when SOS is added to a notified incident, so

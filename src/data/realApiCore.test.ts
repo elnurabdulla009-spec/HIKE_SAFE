@@ -98,7 +98,13 @@ class Query {
       out = [row];
     } else if (this.op === 'update') {
       out = visible.filter(match);
-      out.forEach((r) => Object.assign(r, this.values, this.table === 'incidents' ? { updated_at: new Date().toISOString() } : {}));
+      out.forEach((r) => {
+        // Like trigger incidents_sos_renotify: SOS on a notified incident = not notified about the SOS yet.
+        const newSos = this.table === 'incidents' && (this.values?.reasons as string[] | undefined)?.includes('MANUAL_SOS')
+          && !(r.reasons as string[]).includes('MANUAL_SOS');
+        Object.assign(r, this.values, this.table === 'incidents' ? { updated_at: new Date().toISOString() } : {});
+        if (newSos) r.contact_notified_at = null;
+      });
     } else if (this.op === 'delete') {
       out = visible.filter(match);
       this.server.tables[this.table] = rows.filter((r) => !out.includes(r));
@@ -259,7 +265,8 @@ describe('real API without network (fake server)', () => {
     assert.equal(offline.incident?.delivery, 'QUEUED_OFFLINE', 'the contact knows "late", not "SOS": never "notified" now');
 
     server.mode = 'online';
-    await waitFor(api, hike.id, (s) => s.network === 'ONLINE' && !s.sosPending);
+    const back = await waitFor(api, hike.id, (s) => s.network === 'ONLINE' && !s.sosPending);
+    assert.equal(back.incident?.delivery, 'SENT_TO_SERVER', 'the SOS reached the server; the contact is not told yet');
     assert.equal(server.tables.incidents.length, 1);
     assert.deepEqual(server.tables.incidents[0].reasons, ['RETURN_OVERDUE', 'MANUAL_SOS']);
   });
