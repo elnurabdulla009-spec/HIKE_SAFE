@@ -52,10 +52,12 @@ export function offlineStep(
   rec: LocalHikeRecord,
   evaluation: RiskEvaluation,
   newId: () => string,
+  /** true = known to be offline (QUEUED_OFFLINE); false = not tried yet (LOCAL_ONLY, "saved on this phone"). */
+  queued = true,
 ): { rec: LocalHikeRecord; incident: Incident | null } {
   let incident = applyEvaluation(rec.hike, rec.incident, evaluation, newId);
   const onServer = rec.incidentOnServer && incident !== null && incident.id === rec.incident?.id;
-  if (incident && !onServer) incident = advanceDelivery(incident, 'QUEUED_OFFLINE');
+  if (incident && !onServer && queued) incident = advanceDelivery(incident, 'QUEUED_OFFLINE');
   return { rec: { ...rec, incident, incidentOnServer: onServer }, incident };
 }
 

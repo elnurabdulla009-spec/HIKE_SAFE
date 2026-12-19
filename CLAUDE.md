@@ -135,4 +135,10 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
   free of SQLite/TaskManager. Battery profiles in `src/domain/tracking.ts` (distance filter 0 on purpose).
   `realApi` merges local + server fixes, passes the battery level. Expo Go: foreground-only recording.
   Needs: 30-min screen-off walk on a real phone; emulator test needs Android Studio.
+- DEADLINE: defense 2026-12-24. Feature freeze from 2026-12-23 (only fixes, tests, docs after that).
+- Stage 5 slice 1 (`backend/offline-live`): live screen + SOS without network. `src/domain/localFirst.ts` (rules),
+  SQLite `local_hikes` + `sos_requests` (schema v2, `hikeStore.ts`), `realApiCore.ts` (ports, no Expo; node tests
+  with a fake Supabase in `realApiCore.test.ts`), `realApi.ts` = wiring. Phone copy first, server ≤ 8 s, serial
+  syncs per hike, remembered identity when the token cannot refresh offline (`live: false` → never trust server).
+  `LiveStatus.sosPending` (api.ts, additive). Next: GPS upload (synced_at), "I'm back safe" offline, retention.
 - DB tests without psql: Docker `postgres:15-alpine`, run auth_stub + all migrations + rls_test.sql.

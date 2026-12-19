@@ -45,13 +45,27 @@ describe('local hike store', () => {
     assert.equal(await createHikeStore(db).get('h1'), null);
   });
 
-  it('stores a record and reads it back exactly (route, pending SOS)', async () => {
+  it('stores a record and reads it back exactly (route)', async () => {
     const store = await setup();
-    const rec = requestSos(newRecord(hike('h1'), 'u1'), T0 + 5_000);
+    const rec = newRecord(hike('h1'), 'u1');
     await store.put(rec);
     assert.deepEqual(await store.get('h1'), rec);
-    await store.put({ ...rec, sosRequestedAt: null });
-    assert.equal((await store.get('h1'))?.sosRequestedAt, null, 'put again = update, not a second row');
+    await store.put({ ...rec, incidentOnServer: true });
+    assert.equal((await store.get('h1'))?.incidentOnServer, true, 'put again = update, not a second row');
+  });
+
+  it('a pending SOS lives in its own row: a stale put can never erase it', async () => {
+    const store = await setup();
+    const stale = newRecord(hike('h1'), 'u1'); // read BEFORE the SOS
+    await store.put(stale);
+    await store.requestSos('h1', T0 + 5_000);
+    await store.requestSos('h1', T0 + 9_000); // second tap keeps the first time
+    await store.put(stale); // a slow refresh writes back its old copy
+    assert.equal((await store.get('h1'))?.sosRequestedAt, T0 + 5_000);
+    await store.put(requestSos(stale, T0)); // and put cannot set it either
+    await store.clearSos('h1');
+    assert.equal((await store.get('h1'))?.sosRequestedAt, null);
+    assert.equal((await store.active('u1'))?.sosRequestedAt, null);
   });
 
   it('finds the newest active hike of THIS user only', async () => {
@@ -67,12 +81,13 @@ describe('local hike store', () => {
 
   it('the server says which hike is active: other local copies stop being active', async () => {
     const store = await setup();
-    await store.put(requestSos(newRecord(hike('a', 0), 'u1'), T0));
+    await store.put(newRecord(hike('a', 0), 'u1'));
+    await store.requestSos('a', T0);
     await store.put(newRecord(hike('b', 60), 'u1'));
     await store.put(newRecord(hike('x', 0), 'u2'));
     assert.equal(await store.closeOthers('u1', 'b'), 1);
     assert.equal((await store.get('a'))?.hike.status, 'COMPLETED');
-    assert.equal((await store.get('a'))?.sosRequestedAt, null);
+    assert.equal((await store.get('a'))?.sosRequestedAt, T0, 'only the server confirming SOS may clear it');
     assert.equal((await store.active('u1'))?.hike.id, 'b');
     assert.equal(await store.closeOthers('u1', null), 1, 'no active hike on the server');
     assert.equal(await store.active('u1'), null);

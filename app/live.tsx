@@ -183,7 +183,7 @@ export default function Live() {
       {/* Safety rule 5: SOS always asks first. */}
       {sosActive || sosAttempt ? (
         <Card tone="danger">
-          <Body>{status.sosPending ? t.emergency.sosQueued
+          <Body>{status.sosPending ? (network === 'OFFLINE' ? t.emergency.sosQueued : t.emergency.sosSending)
             : sosActive || sosAttempt?.saved ? t.live.sosActive : t.emergency.sosNotSaved}</Body>
           <Text style={{ fontSize: 20, fontWeight: '700', color: colors.text }}>{t.emergency.title}</Text>
           <EmergencyActions contacts={contacts} smsBody={smsBody('SOS')} />
