@@ -8,8 +8,10 @@ const shot = (page: Page, name: string) => page.screenshot({ path: `e2e/screensh
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const chip = (page: Page, label: string) => page.getByText(label, { exact: true });
 
-/** The map runs in an iframe (WebGL); it reports what it drew on <body data-*> for this test. Tiles need internet, the route does not. */
+/** The map runs in an iframe (WebGL); it reports what it drew on <body data-*> for this test. Almaty's tiles come from our own site (offline map). */
 async function expectMapRoute(page: Page) {
+  // A machine without WebGL (some headless CI boxes) cannot draw the map at all: E2E_NO_WEBGL=1 skips this check.
+  if (process.env.E2E_NO_WEBGL) return;
   const map = page.frameLocator('iframe[title="Route map"] >> nth=-1');
   await expect(map.locator('.maplibregl-canvas')).toBeVisible();
   await expect(map.locator('body:not([data-route="0"])[data-route]')).toHaveCount(1);
@@ -90,7 +92,8 @@ test('full demo journey: welcome → sign in → contact → plan → live → s
   await button(page, 'Plan a hike').click();
   await chip(page, 'Big Almaty Lake').click();
   await expect(page.getByText(/Planned return:/)).toBeVisible();
-  await expect(page.getByText(/5\.2 km one way/)).toBeVisible();
+  await expect(page.getByText('5.2 km', { exact: true }).first()).toBeVisible(); // trail fact tiles
+  await expect(page.getByText('MODERATE', { exact: true })).toBeVisible();
   await expect(page.getByText(/about 3\.5 h there and back/)).toBeVisible();
   await expect(page.getByText(/1898 m at the start · top 2599 m/)).toBeVisible();
   await expectMapRoute(page);
@@ -137,10 +140,10 @@ test('full demo journey: welcome → sign in → contact → plan → live → s
   await expect(page.getByText('PREVIEW — NOT SENT')).toBeVisible();
   await expect(page.getByText(/Opening this preview does not send anything/)).toBeVisible();
   const message = page.getByLabel('Alert message');
-  await expect(message).toContainText('HIKE SAFE alert for Aigerim:');
+  await expect(message).toContainText('HIKE SAFE alert for Aigerim');
   await expect(message).toContainText(/Demo planned to return from Big Almaty Lake by \d\d:\d\d and is now \d+ h \d+ min late/);
   await expect(message).toContainText(/Last known location: unknown since \d\d:\d\d/); // rule 1
-  await expect(message).toContainText(/Last saved position \(\d\d:\d\d\): https:\/\/www\.openstreetmap\.org\//);
+  await expect(message).toContainText(/Last saved position \(\d\d:\d\d\):\s*https:\/\/www\.openstreetmap\.org\//);
   await expect(message).not.toContainText(/not moved|not moving|stopped/i);
   await expect(message).toContainText('HIKE SAFE does not call 112.');
   await expect(page.getByText(/contact notified/i)).toHaveCount(0); // rule 4
@@ -184,8 +187,11 @@ test('full demo journey: welcome → sign in → contact → plan → live → s
 
   // 11. Back safe → home, hike listed as finished
   await button(page, "I'm back safe").click();
+  await expect(page.getByText(/End the hike now\?/)).toBeVisible(); // one tap never ends the hike by accident
+  await button(page, "Yes, I'm back safe").click();
   await expect(page.getByText('Ready for a hike?')).toBeVisible();
-  await expect(page.getByText(/Big Almaty Lake .*back safe/)).toBeVisible();
+  await expect(page.getByText('Big Almaty Lake', { exact: true })).toBeVisible();
+  await expect(page.getByText(/· back safe$/)).toBeVisible();
   await shot(page, '12-back-home');
 });
 
@@ -212,7 +218,7 @@ test('Telegram (demo): a connected contact is notified; before that, the alert o
   await button(page, 'Save contact').click();
   await expect(page.getByText(/Telegram not connected yet/)).toBeVisible();
   await button(page, 'Demo: Aigerim tapped Start in Telegram').click();
-  await expect(page.getByText(/✓ Telegram connected/)).toBeVisible();
+  await expect(page.getByText(/Telegram connected: alerts arrive/)).toBeVisible();
   await shot(page, '17-telegram-connected');
   await page.goBack();
   await button(page, 'Plan a hike').click();
@@ -242,7 +248,7 @@ test('simulator explains the score: signals, points, level, alert, risk over tim
   await expect(page.getByText('You are past your planned return time').last()).toBeVisible();
   await expect(page.getByText('Battery is low').last()).toBeVisible();
   await expect(page.getByText('Alert to the contact: open')).toBeVisible();
-  await expect(page.getByText(/Overdue \+52/)).toBeVisible();
+  await expect(page.getByText(/Overdue \+55/)).toBeVisible(); // 30+ min late = at least HIGH (55)
   await page.waitForTimeout(800); // let the gauge animation finish for the screenshot
   await shot(page, '16-simulator-risk');
 });

@@ -196,6 +196,18 @@ export const mockApi: HikeSafeApi = {
     persist();
   },
 
+  async updateProfile(p) {
+    await delay(100);
+    const session = requireSession();
+    if (p.displayName !== undefined) {
+      const name = p.displayName.trim();
+      if (!name || name.length > 80) throw new ApiError('INVALID_INPUT', 'Name is required.');
+      state.session = { ...session, displayName: name };
+      persist();
+    }
+    // The demo has no server: the language only matters for the (simulated) contact message.
+  },
+
   async listContacts() {
     requireSession();
     await delay();

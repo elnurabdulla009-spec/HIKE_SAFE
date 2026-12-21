@@ -4,7 +4,7 @@
 // one says whether it adds points right now and from which threshold it counts.
 import { Redirect, router } from 'expo-router';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { api } from '../src/data/index.ts';
 import { mockApi, mockControls } from '../src/data/mockApi.ts';
 import { evaluateRisk } from '../src/domain/risk.ts';
@@ -16,7 +16,7 @@ import { RouteMap } from '../src/components/map/RouteMap.tsx';
 import { LEVEL_COLOR, REASON_COLOR } from '../src/components/riskText.ts';
 import { RiskBreakdown, RiskChart, RiskFlow, RiskGauge } from '../src/components/RiskVisuals.tsx';
 import { Segmented } from '../src/components/Segmented.tsx';
-import { Body, Button, Card, Chip, Screen, Title, colors } from '../src/components/ui.tsx';
+import { Body, Button, Card, Chip, LockableScrollView, Screen, Title, colors } from '../src/components/ui.tsx';
 import { useTween } from '../src/components/useTween.ts';
 import { distanceText, durationText, useI18n } from '../src/i18n/index.ts';
 
@@ -85,7 +85,7 @@ export default function Simulator() {
     <View style={{ flex: 1, backgroundColor: colors.cream }}>
       <Summary ev={ev} onOpen={() => router.dismissTo({ pathname: '/live', params: { id: stored.id } })} />
 
-      <ScrollView contentContainerStyle={styles.page}>
+      <LockableScrollView contentContainerStyle={styles.page}>
         <Text style={styles.intro}>{s.intro}</Text>
 
         <Section title={s.time} effect={points(['RETURN_OVERDUE', 'LATE_PROJECTED', 'RETURN_APPROACHING'])} hint={s.timeHint}>
@@ -166,7 +166,7 @@ export default function Simulator() {
 
         <Button title={s.reset} variant="secondary" onPress={() => { mockControls.setScenario('WALKING'); setSimState(mockControls.sim); setClockMoved(false); }} />
         <Text style={styles.note}>{s.sosNote}</Text>
-      </ScrollView>
+      </LockableScrollView>
     </View>
   );
 }

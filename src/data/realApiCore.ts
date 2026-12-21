@@ -73,6 +73,8 @@ const BATTERY_MAX_AGE_MS = 60 * 60_000;
 const SERVER_TIMEOUT_MS = 8_000;
 /** After the network failed, use the remembered identity for this long before asking again. */
 const FALLBACK_SESSION_MS = 30_000;
+/** A button the user pressed (sign in, save contact, start hike) waits at most this long for the server. */
+const ACTION_TIMEOUT_MS = 15_000;
 /** Who was signed in on this phone: lets the app open offline after the 1-hour token expired. */
 const IDENTITY_KEY = 'hikesafe.identity.v1';
 
@@ -119,8 +121,13 @@ const CONTACT_COLUMNS_BEFORE_TELEGRAM = 'id, name, phone, telegram_chat_id';
 const isMissingColumn = (r: { error: { code?: string } | null }) => r.error?.code === '42703';
 type Result = { data: unknown; error: { code?: string; message: string } | null };
 
-/** Public username of the HIKE SAFE Telegram bot (not a secret), e.g. EXPO_PUBLIC_TELEGRAM_BOT=HikeSafeAlertsBot. */
-const TELEGRAM_BOT = process.env.EXPO_PUBLIC_TELEGRAM_BOT || null;
+/**
+ * Public username of the HIKE SAFE Telegram bot (not a secret). EXPO_PUBLIC_TELEGRAM_BOT overrides it; the
+ * default is our live bot, so a build made without that variable still shows the "Send link" button
+ * (before, such a build said "bot not configured" and contacts could never connect).
+ */
+export const DEFAULT_TELEGRAM_BOT = 'hikesafe_almaty_bot';
+const TELEGRAM_BOT = (process.env.EXPO_PUBLIC_TELEGRAM_BOT || DEFAULT_TELEGRAM_BOT).replace(/^@/, '');
 
 // ── Mappers ─────────────────────────────────────────────────────────────────
 const toHike = (r: HikeRow): Hike => ({
@@ -197,6 +204,8 @@ export interface RealApiPorts {
   newId?: () => string;
   /** Tests use small values. */
   timeoutMs?: number;
+  /** Limit for a button the user pressed (sign in, save contact, start hike). */
+  actionTimeoutMs?: number;
   pollMs?: number;
   fallbackSessionMs?: number;
 }
@@ -209,6 +218,7 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
   const makeId = p.newId ?? uuidv4;
   const SERVER_TIMEOUT = p.timeoutMs ?? SERVER_TIMEOUT_MS;
   const POLL = p.pollMs ?? POLL_MS;
+  const ACTION_TIMEOUT = p.actionTimeoutMs ?? ACTION_TIMEOUT_MS;
 
   /**
    * The signed-in user. Offline, Supabase cannot refresh an expired token and says "no session",
@@ -223,7 +233,7 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
   async function loadSessionInfo(): Promise<{ session: Session | null; live: boolean }> {
     // Do not wait for the network again and again while it is known to be gone.
     if (clock() < fallbackUntil) return { session: fallbackSession, live: false };
-    let user: { id: string; email?: string } | undefined;
+    let user: { id: string; email?: string; user_metadata?: { display_name?: unknown } } | undefined;
     let error: unknown = null;
     try {
       const r = await withTimeout(db().auth.getSession(), SERVER_TIMEOUT);
@@ -233,7 +243,8 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
       error = e; // timeout or network
     }
     if (user) {
-      const session: Session = { userId: user.id, email: user.email ?? '', displayName: null };
+      const meta = user.user_metadata?.display_name;
+      const session: Session = { userId: user.id, email: user.email ?? '', displayName: typeof meta === 'string' && meta.trim() ? meta.trim() : null };
       await AsyncStorage.setItem(IDENTITY_KEY, JSON.stringify(session)).catch(() => {});
       return { session, live: true };
     }
@@ -568,18 +579,22 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
     async requestSignInCode(email) {
       const clean = email.trim().toLowerCase();
       if (!EMAIL.test(clean)) throw new ApiError('INVALID_INPUT', 'Enter a valid email.');
-      const { error } = await db().auth.signInWithOtp({ email: clean, options: { shouldCreateUser: true } });
+      const { error } = await withTimeout(db().auth.signInWithOtp({ email: clean, options: { shouldCreateUser: true } }), ACTION_TIMEOUT)
+        .catch(() => ({ error: new Error('timeout') }));
       if (error) throw new ApiError('INVALID_INPUT', 'Could not send the code. Try again in a minute.');
     },
 
     async verifySignInCode(email, code) {
-      const { data, error } = await db().auth.verifyOtp({
+      const result = await withTimeout(db().auth.verifyOtp({
         email: email.trim().toLowerCase(),
         token: code.trim(),
         type: 'email',
-      });
+      }), ACTION_TIMEOUT).catch(() => null);
+      if (!result) throw new Error('Sign-in timed out (no network?)');
+      const { data, error } = result;
       if (error || !data.user) throw new ApiError('INVALID_CODE', 'Wrong or expired code.');
-      return { userId: data.user.id, email: data.user.email ?? email, displayName: null };
+      const meta = (data.user.user_metadata as { display_name?: unknown } | undefined)?.display_name;
+      return { userId: data.user.id, email: data.user.email ?? email, displayName: typeof meta === 'string' && meta.trim() ? meta.trim() : null };
     },
 
     async signOut() {
@@ -587,6 +602,34 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
       if (session) await AsyncStorage.removeItem(contactsCacheKey(session.userId)).catch(() => {});
       await AsyncStorage.removeItem(IDENTITY_KEY).catch(() => {});
       await db().auth.signOut();
+    },
+
+    /**
+     * Name → the `profiles` row (RLS: own row only) that the server's alert reads first, and the user's
+     * metadata (so the app shows it at once). Language → the user's metadata, read by the server's alert job.
+     */
+    async updateProfile(update) {
+      const userId = await requireUserId();
+      const data: Record<string, string> = {};
+      if (update.displayName !== undefined) {
+        const name = update.displayName.trim();
+        if (!name || name.length > 80) throw new ApiError('INVALID_INPUT', 'Name is required.');
+        check(await withTimeout(Promise.resolve(
+          db().from('profiles').upsert({ id: userId, display_name: name }, { onConflict: 'id' }),
+        ), ACTION_TIMEOUT), 'Save name');
+        data.display_name = name;
+      }
+      if (update.lang) data.lang = update.lang;
+      if (Object.keys(data).length === 0) return;
+      const { error } = await withTimeout(db().auth.updateUser({ data }), ACTION_TIMEOUT);
+      if (error) throw new Error(`Save profile failed: ${error.message}`);
+      // The remembered identity (offline start) shows the new name too.
+      if (data.display_name) {
+        const cached = await AsyncStorage.getItem(IDENTITY_KEY).catch(() => null);
+        try {
+          if (cached) await AsyncStorage.setItem(IDENTITY_KEY, JSON.stringify({ ...JSON.parse(cached), displayName: data.display_name }));
+        } catch { /* only a cache */ }
+      }
     },
 
     // ── Contacts ──
@@ -618,16 +661,16 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
       if (!E164.test(input.phone)) throw new ApiError('INVALID_INPUT', 'Phone must look like +77011234567.');
       const insert = async (columns: string): Promise<Result> =>
         db().from('trusted_contacts').insert({ user_id: userId, name, phone: input.phone }).select(columns).single();
-      let result: Result = await insert(CONTACT_COLUMNS);
+      let result: Result = await withTimeout(insert(CONTACT_COLUMNS), ACTION_TIMEOUT);
       // Before the Telegram migration the column is missing; the failed request inserted nothing, so retry.
-      if (isMissingColumn(result)) result = await insert(CONTACT_COLUMNS_BEFORE_TELEGRAM);
+      if (isMissingColumn(result)) result = await withTimeout(insert(CONTACT_COLUMNS_BEFORE_TELEGRAM), ACTION_TIMEOUT);
       const row = check(result, 'Add contact') as ContactRow;
       return toContact(row);
     },
 
     async removeContact(contactId) {
       await requireUserId();
-      check(await db().from('trusted_contacts').delete().eq('id', contactId), 'Remove contact');
+      check(await withTimeout(Promise.resolve(db().from('trusted_contacts').delete().eq('id', contactId)), ACTION_TIMEOUT), 'Remove contact');
     },
 
     // ── Hikes ──
@@ -639,28 +682,34 @@ export function createRealApiCore(p: RealApiPorts): HikeSafeApi {
       if (!destination) throw new ApiError('INVALID_INPUT', 'Destination is required.');
       if (plan.plannedReturnAt <= clock()) throw new ApiError('INVALID_INPUT', 'Return time must be in the future.');
 
-      const { count } = await db().from('trusted_contacts').select('id', { count: 'exact', head: true });
+      // Each server step has a time limit (weak signal at the trailhead must not freeze "Start hike").
+      // The location permission dialog below has none: the hiker may take their time there.
+      const { count } = await withTimeout(Promise.resolve(db().from('trusted_contacts').select('id', { count: 'exact', head: true })), ACTION_TIMEOUT);
       if (!count) throw new ApiError('NO_CONTACT', 'Add a trusted contact first.');
-      if (await fetchActiveHike()) throw new ApiError('HIKE_ALREADY_ACTIVE', 'Finish your current hike first.');
+      if (await withTimeout(fetchActiveHike(), ACTION_TIMEOUT)) throw new ApiError('HIKE_ALREADY_ACTIVE', 'Finish your current hike first.');
       // Ask for GPS BEFORE creating the hike: no hike on the server that nobody can record.
       await p.tracking.requestPermissions();
 
-      const row = check(
-        await db()
-          .from('hikes')
-          .insert({
-            id: makeId(), // generated on the device: safe to retry offline later (stage 3)
-            user_id: userId,
-            destination,
-            route: plan.route,
-            started_at: new Date().toISOString(),
-            planned_return_at: new Date(plan.plannedReturnAt).toISOString(),
-            status: 'ACTIVE',
-          })
-          .select('id, destination, route, started_at, planned_return_at, status')
-          .single(),
-        'Start hike',
-      ) as HikeRow;
+      const hikeId = makeId(); // generated on the device: safe to retry offline later (stage 3)
+      const inserted = await withTimeout(Promise.resolve(db()
+        .from('hikes')
+        .insert({
+          id: hikeId,
+          user_id: userId,
+          destination,
+          route: plan.route,
+          started_at: new Date(clock()).toISOString(),
+          planned_return_at: new Date(plan.plannedReturnAt).toISOString(),
+          status: 'ACTIVE',
+        })
+        .select('id, destination, route, started_at, planned_return_at, status')
+        .single()), ACTION_TIMEOUT).catch((e) => {
+        // No answer in time: the insert may still arrive later. Cancel that hike (best effort), so a hike
+        // the phone does not record can never wait on the server and alert the contact by itself.
+        void Promise.resolve(db().from('hikes').update({ status: 'CANCELLED' }).eq('id', hikeId).eq('status', 'ACTIVE')).catch(() => {});
+        throw e;
+      });
+      const row = check(inserted, 'Start hike') as HikeRow;
 
       try {
         await p.tracking.start(row.id);

@@ -30,9 +30,10 @@ export function WeatherCard({ point, elevationM, from, to }: { point: LatLng; el
   const warnings = w
     ? [
         w.stormFrom !== null ? t.weather.storm(clockTime(w.stormFrom)) : null,
-        w.afterDark && w.sunset !== null ? t.weather.dark(clockTime(w.sunset)) : null,
+        w.startsInDark && w.sunrise !== null ? t.weather.darkNow(clockTime(w.sunrise))
+          : w.afterDark && w.sunset !== null ? t.weather.dark(clockTime(w.sunset)) : null,
         w.strongWind ? t.weather.strongWind : null,
-        w.wet ? t.weather.wet : null,
+        w.wet ? (w.precip === 'snow' ? t.weather.snowy : t.weather.wet) : null,
         w.freezing ? t.weather.freezing : null,
       ].filter((x): x is string => x !== null)
     : [];
@@ -46,7 +47,7 @@ export function WeatherCard({ point, elevationM, from, to }: { point: LatLng; el
         <>
           <Text style={styles.temp}>{t.weather.summary(w.tMin, w.tMax, Math.round(elevationM / 10) * 10)}</Text>
           <Text style={styles.line}>
-            {t.weather.wind(w.windMax)} · {t.weather.rain(w.rainMax)}
+            {t.weather.wind(w.windMax)} · {w.precip === 'snow' ? t.weather.snow(w.rainMax) : t.weather.rain(w.rainMax)}
             {w.sunset !== null ? ` · ${t.weather.sunset(clockTime(w.sunset))}` : ''}
           </Text>
           {warnings.map((text) => (

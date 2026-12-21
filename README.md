@@ -254,6 +254,8 @@ put the phone in a pocket and walk 30 min. Open the app: the track on the live m
 longer than a few minutes, and the GPS state must be "GPS signal OK". Note the battery level before and after.
 Xiaomi / Redmi / Huawei / Samsung phones may kill background apps: Settings → Apps → HIKE SAFE → Battery →
 **No restrictions** (and on Xiaomi also *Autostart*). Write down which phones needed this.
+The app says this itself (`src/components/BatteryTip.tsx`): on the plan screen before the start, and on the live
+screen when GPS goes quiet, with a button that opens the app's settings page.
 
 ## Without network (stage 5)
 
@@ -333,9 +335,37 @@ says "Last known HH:MM" (rule 01). The contact message links to the last saved p
 
 - Trails: `src/data/trails.ts` (OSM relation ids inside; © OpenStreetMap contributors, ODbL). Ascent and highest
   point are estimates from a 90 m elevation model; the suggested time uses Naismith's rule.
-- The map needs internet for tiles. Without it the app keeps working and the map says so.
+- **The map works without internet** for Almaty and the mountains: see "Offline map" below.
 - The map is one HTML page (`mapPage.ts`): `MapFrame.web.tsx` puts it in an iframe, `MapFrame.tsx` in a
   `react-native-webview` (works in Expo Go). Test the map on the web and you test the phone logic too.
+- Touch: while a finger is on the map the screen does not scroll (`useScrollLock` in `ui.tsx`), so dragging moves
+  the map. **⤢** opens the map full screen, **◎** brings the route back into view. After the hiker moves the map by
+  hand, live updates no longer pull the view back (until ◎ is tapped). A scale bar shows distances.
+
+## Offline map
+
+The app carries its own map of **Almaty and the Ile-Alatau mountains** (all 7 trails), so the map never depends on
+the internet or on someone else's server in the place where the app is used.
+
+| What | Where | Detail |
+|---|---|---|
+| Almaty + mountains (focus) | lng 76.70–77.32, lat 42.98–43.40 | full detail (zoom 0–14, the map zooms further on its own) |
+| Around (Talgar, Kaskelen…) | lng 76.2–77.8, lat 42.75–43.65 | zoom 9–11 |
+| Almaty region | lng 73.5–80.5, lat 41.5–45.5 | zoom 6–8 |
+| Kazakhstan / world | | overview only (zoom 5 / 0–1) |
+
+- One file: `assets/map/almaty-map.db` (SQLite, ~25 MB): OpenMapTiles vector tiles from OpenFreeMap (only the layers
+  our style draws: no buildings, shops or house numbers), terrain for the hillshade, and the fonts (Latin + Cyrillic,
+  incl. Kazakh letters). Built by `node scripts/build-offline-map.mjs` (Node ≥ 22.13), only when the map data should
+  be refreshed. The areas are at the top of that script.
+- Phone: MapLibre itself is inside the app (`src/components/map/maplibreInline.ts`, made by
+  `node scripts/vendor-maplibre.mjs`). The map page asks the app for every tile (`hsmap://` → `MapFrame.tsx` →
+  `tileHost.ts`): **1.** the file in the app → **2.** tiles downloaded before (`map-cache.db`, max 3000) →
+  **3.** the internet, then saved to the cache. No network and not in 1 or 2 = that part stays empty; nothing breaks.
+- Web: `npm run export:web` writes the same tiles as files to `dist/offline-map/`, so the web demo shows Almaty from
+  our own site; outside the area it uses OpenFreeMap online.
+- If the map view inside the phone dies (Android may kill it under memory pressure, the GPU context can be lost) or
+  does not start within 12 s, it is quietly re-created (up to 3 times), instead of staying blank.
 
 ## Risk engine: route progress and projected lateness
 
@@ -368,8 +398,14 @@ Quick presets (`mockControls.setScenario`) remain for Pilot mode and tests.
 
 ## Stability and phones
 
-- The map library (MapLibre 4.7.1, BSD licence) is served from our own site (`public/vendor/`), the CDN is only a
-  fallback, so the demo does not depend on unpkg. Map tiles still need internet; without them the app keeps working.
+- The map library (MapLibre 4.7.1, BSD licence) is inside the phone app and served from our own site for the web
+  (`public/vendor/`, the CDN is only a fallback). Map data for Almaty + the mountains ships with the app ("Offline map").
+- Any unexpected error on a screen shows "Something went wrong on this screen" with **Try again** / **Go to the start
+  screen** (`ErrorBoundary` in `app/_layout.tsx`) instead of a blank or red screen. An active hike keeps recording.
+- Buttons that wait for the server (sign in, save contact, start hike) give up after 15 s with an error instead of
+  spinning forever on a weak signal. The home screen shows "Could not load… Try again" instead of an endless spinner.
+- During a hike Android's back button does not leave the live screen; "I'm back safe" asks once more before it ends
+  the hike (an accidental tap must not stop GPS).
 - `npm run check:native` builds the iOS and Android bundles (no device needed) to catch phone-only errors before a merge.
 - The web demo is installable: on an iPhone open it in Safari → Share → "Add to Home Screen" (Android Chrome: "Install
   app"). It opens full screen with the HIKE SAFE icon (`public/manifest.webmanifest`, `public/icons/`).
@@ -404,6 +440,9 @@ How it works:
 
 1. Every trusted contact has a secret link `t.me/<bot>?start=<code>`. In **Contacts** the hiker taps
    *Send link to …* and sends it (WhatsApp, SMS, Telegram). The contact opens it and taps **Start**.
+   The Contacts screen shows these steps, re-checks the status every 8 s while it is open (it turns green by itself),
+   and the home screen shows per contact whether Telegram is connected ("Connect Telegram"). The bot username
+   defaults to `hikesafe_almaty_bot` when `EXPO_PUBLIC_TELEGRAM_BOT` is not set (before, such a build had no link).
 2. Edge Function `telegram-webhook` receives `/start <code>` and stores the contact's chat id.
    A database trigger makes this link server-only: the phone can never attach a chat to a contact.
 3. Every minute pg_cron calls Edge Function `notify-contacts`. For every OPEN incident (overdue found by the
@@ -411,6 +450,12 @@ How it works:
    of the last saved position. Only after Telegram confirms does it set `incidents.contact_notified_at`,
    and only then the app shows "Contact notified." (rule 4). Failed sends are retried up to 5 times.
 4. After "I'm back safe" the contacts who got the alert receive a short "back safe" message.
+
+**Name and language.** Contacts see the hiker's name from **Contacts → Your name** (saved in `profiles.display_name`,
+else the first part of the e-mail) and get every message (alert, SOS update, "back safe", the bot's welcome) in the
+hiker's app language (EN/RU/KK, kept in the user's metadata by the app whenever the language changes or a hike
+starts). The bot's help / `/stop` replies follow the contact's own Telegram language. No migration is needed, but
+after changing `src/domain` or `src/server`: `npm run sync:functions`, then deploy **both** functions again.
 
 The message text and the risk evaluation are the SAME code as in the app (`src/domain`), run on the server's
 GPS points: if the phone died, the contact reads "location unknown since 16:40", never "not moving".

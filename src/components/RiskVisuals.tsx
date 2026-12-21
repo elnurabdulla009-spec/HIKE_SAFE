@@ -240,3 +240,22 @@ const styles = StyleSheet.create({
   flowValue: { fontSize: 11, fontWeight: '800' },
   flowLabel: { fontSize: 12, color: colors.muted, fontWeight: '600' },
 });
+
+// ── Score ring: the score as a small dial, for the coloured status box on the live screen ──────────
+export function ScoreRing({ score, size = 76 }: { score: number; size?: number }) {
+  const value = useTween(score);
+  const r = size / 2 - 6;
+  const c = 2 * Math.PI * r;
+  const filled = (Math.max(0, Math.min(100, value)) / 100) * c;
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ position: 'absolute' }}>
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke="rgba(245,240,230,0.25)" strokeWidth={7} fill="none" />
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={colors.cream} strokeWidth={7} fill="none" strokeLinecap="round"
+          strokeDasharray={`${filled} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+      </Svg>
+      <Text style={{ color: colors.cream, fontSize: size * 0.3, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{Math.round(value)}</Text>
+      <Text style={{ color: colors.cream, fontSize: 9, fontWeight: '700', opacity: 0.85, marginTop: -2 }}>/100</Text>
+    </View>
+  );
+}

@@ -158,17 +158,21 @@ export function buildBackupSms(i: BackupSmsInput): string {
   const t = i.formatTime ?? clock;
   const name = i.hikerName?.trim();
   const head = name ? w.named(i.reason, name) : w.head[i.reason];
-  const parts: string[] = [head, w.hike(i.destination), w.planned(t(i.plannedReturnAt))];
-  if (i.minutesLate > 0) parts.push(w.late(duration(w, i.minutesLate)));
-  if (i.reason === 'OFFLINE') parts.push(w.noNet);
+  // Line breaks instead of spaces: same length (no extra SMS segments), much easier to read.
+  // No emoji here: in an English SMS one emoji would halve the characters per segment.
+  const facts: string[] = [w.hike(i.destination), w.planned(t(i.plannedReturnAt))];
+  if (i.minutesLate > 0) facts.push(w.late(duration(w, i.minutesLate)));
+  const lines: string[] = [head, facts.join(' ')];
+  if (i.reason === 'OFFLINE') lines.push(w.noNet);
+  lines.push(w.ask);
   if (i.lastFix) {
+    // The map link goes last, on its own line: tappable and never in the middle of a sentence.
     const acc = i.lastFix.accuracy !== null ? w.accuracy(Math.round(i.lastFix.accuracy)) : '';
-    parts.push(`${w.position(t(i.lastFix.timestamp), acc)} ${smsMapLink(i.lastFix)}`);
+    lines.push(w.position(t(i.lastFix.timestamp), acc), smsMapLink(i.lastFix));
   } else {
-    parts.push(w.noPosition);
+    lines.push(w.noPosition);
   }
-  parts.push(w.ask);
-  return parts.join(' ');
+  return lines.join('\n');
 }
 
 /**

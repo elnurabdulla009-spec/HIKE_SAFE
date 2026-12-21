@@ -1,6 +1,6 @@
 import { Redirect, router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { api, ApiError } from '../src/data/index.ts';
 import { mockApi } from '../src/data/mockApi.ts';
 import { fetchElevations } from '../src/data/openMeteo.ts';
@@ -10,9 +10,10 @@ import { difficultyFor, estimateRoundTripHours, pickReturnOption, routeLengthM }
 import type { LatLng } from '../src/domain/types.ts';
 import { ElevationProfile } from '../src/components/ElevationProfile.tsx';
 import { Credits, RouteMap } from '../src/components/map/RouteMap.tsx';
-import { Body, Button, Card, Chip, ErrorText, Field, Screen, Title } from '../src/components/ui.tsx';
+import { Body, Button, Card, Chip, DifficultyBadge, ErrorText, FactTiles, Field, Screen, Title, colors } from '../src/components/ui.tsx';
 import { useSignedIn } from '../src/components/useSignedIn.ts';
 import { WeatherCard } from '../src/components/WeatherCard.tsx';
+import { BatteryTip } from '../src/components/BatteryTip.tsx';
 import { apiErrorText, distanceText, useI18n } from '../src/i18n/index.ts';
 import { finishTaskIfRunning } from '../src/pilot/pilotLog.ts';
 
@@ -94,6 +95,8 @@ export default function Plan() {
     setError(null);
     if (!returnAt) { setError(t.plan.chooseTime); return; }
     setBusy(true);
+    // The server writes the contact's alert in the hiker's app language (best effort, never blocks the start).
+    api.updateProfile({ lang }).catch(() => {});
     try {
       const hike = await api.startHike({ destination, route, plannedReturnAt: returnAt });
       finishTaskIfRunning('A'); // Pilot Task A "plan a hike" is done when the hike starts.
@@ -119,6 +122,7 @@ export default function Plan() {
         language={lang}
         onTrailPress={pickTrail}
         onMapPress={addPoint}
+        title={t.plan.title}
       />
 
       <Body>{t.plan.pick}</Body>
@@ -131,8 +135,16 @@ export default function Plan() {
 
       {trail && label && estimate !== null && (
         <Card>
-          <Body>{label.name} · {t.plan.difficulty[difficultyFor(estimate, trail.ascentM)]}</Body>
-          <Body muted>{t.plan.facts(distanceText(t, lengthM), trail.ascentM, trail.highestM)}</Body>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Text style={{ flex: 1, fontSize: 19, fontWeight: '800', color: colors.text }}>{label.name}</Text>
+            <DifficultyBadge level={difficultyFor(estimate, trail.ascentM)} text={t.plan.difficulty[difficultyFor(estimate, trail.ascentM)]} />
+          </View>
+          <FactTiles items={[
+            { label: t.plan.tileDistance, value: distanceText(t, lengthM), note: t.plan.tileOneWay },
+            { label: t.plan.tileClimb, value: `↑ ${trail.ascentM} ${t.common.m}`, note: t.plan.tileOneWay },
+            { label: t.plan.tileTop, value: `▲ ${trail.highestM} ${t.common.m}` },
+            { label: t.plan.tileTime, value: `≈ ${estimate} ${t.common.h}`, note: t.plan.tileEstimate },
+          ]} />
           <Body muted>{t.plan.start(label.from)}</Body>
           <Body muted>{t.plan.usual(estimate)}</Body>
         </Card>
@@ -155,7 +167,7 @@ export default function Plan() {
 
       {profile && (
         <Card>
-          <Body>{t.profile.title}</Body>
+          <Text style={{ fontSize: 13, fontWeight: '800', letterSpacing: 1.2, color: colors.muted }}>{t.profile.title.toUpperCase()}</Text>
           <ElevationProfile profile={profile} />
         </Card>
       )}
@@ -186,6 +198,7 @@ export default function Plan() {
 
       {/* Real app on Android: explain the "Allow all the time" step BEFORE the system asks. */}
       {api !== mockApi && Platform.OS === 'android' && <Body muted>{t.tracking.permissionNote}</Body>}
+      <BatteryTip />
       <ErrorText message={error} />
       <Button title={t.plan.startHike} busy={busy} onPress={start} />
 

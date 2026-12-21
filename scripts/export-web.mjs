@@ -1,7 +1,8 @@
 // Builds the static web version for GitHub Pages: `npm run export:web`.
 // Cross-platform (works on Windows too), no extra packages.
 import { execSync } from 'node:child_process';
-import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 rmSync('dist', { recursive: true, force: true });
 // The public demo uses ONLY the mock backend, so it must not contain any
@@ -35,5 +36,33 @@ copyFileSync('dist/index.html', 'dist/404.html');
 // GitHub Pages runs Jekyll by default, which DROPS folders starting with "_"
 // (our JavaScript lives in dist/_expo). This empty file turns Jekyll off.
 writeFileSync('dist/.nojekyll', '');
+
+// The offline map (assets/map/almaty-map.db) as plain files, so the web demo shows Almaty and the
+// mountains from OUR site, without depending on the online map servers (the map page falls back to
+// them only outside this area). Needs Node >= 22.13 (node:sqlite); with older Node the web map is online-only.
+async function exportOfflineMap() {
+  const src = 'assets/map/almaty-map.db';
+  if (!existsSync(src)) return console.warn('No offline map file: the web map stays online-only.');
+  let DatabaseSync;
+  try { ({ DatabaseSync } = await import('node:sqlite')); } catch {
+    return console.warn('This Node has no node:sqlite (needs >= 22.13): the web map stays online-only.');
+  }
+  const db = new DatabaseSync(src, { readOnly: true });
+  const meta = Object.fromEntries(db.prepare('SELECT key, value FROM meta').all().map((r) => [r.key, r.value]));
+  const write = (path, data) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, data); };
+  let n = 0;
+  for (const t of db.prepare('SELECT layer, z, x, y, data FROM tiles').iterate()) {
+    write(`dist/offline-map/${t.layer}/${t.z}/${t.x}/${t.y}.${t.layer === 'dem' ? 'png' : 'pbf'}`, t.data);
+    n++;
+  }
+  const glyphs = db.prepare('SELECT range, data FROM glyphs').all();
+  for (const g of glyphs) write(`dist/offline-map/glyphs/${g.range}.pbf`, g.data);
+  writeFileSync('dist/offline-map/index.json', JSON.stringify({
+    omt: JSON.parse(meta.areas), dem: JSON.parse(meta.dem_areas), glyphs: glyphs.map((g) => g.range), builtAt: meta.built_at,
+  }));
+  db.close();
+  console.log(`Offline map: ${n} tiles + ${glyphs.length} font files → dist/offline-map/`);
+}
+await exportOfflineMap();
 
 console.log('\nReady: dist/ (with 404.html and .nojekyll)');
