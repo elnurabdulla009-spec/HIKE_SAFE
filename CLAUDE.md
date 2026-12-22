@@ -155,3 +155,25 @@ that the teammate reviews. Run `npm test` and `npx tsc --noEmit` before every PR
   `{"alertsSent":0,"backSafeSent":0,"failed":0}`), pg_cron `notify-contacts` = job 3 (every minute), `purge-old-gps` = job 2.
   `EXPO_PUBLIC_TELEGRAM_BOT` set in EAS preview. Next: APK build → field test (`docs/field-test.md`).
 - DB tests without psql: Docker `postgres:15-alpine`, run auth_stub + all migrations + rls_test.sql.
+
+## Stabilization + offline map (2026-12-21, branch `frontend/stabilize-offline-map`)
+- Offline map: `assets/map/almaty-map.db` (~25 MB, Almaty + mountains z0-14, region/KZ overview, terrain, fonts),
+  built by `scripts/build-offline-map.mjs`. Phone: MapLibre inlined (`maplibreInline.ts` from
+  `scripts/vendor-maplibre.mjs`), tiles via `hsmap://` → `MapFrame.tsx` → `tileHost.ts` (file → cache → internet).
+  Web: `export:web` writes `dist/offline-map/`. WebView auto-restarts (render process gone, no "ready" in 12 s, GPU lost).
+- Map touch: `useScrollLock` (ui.tsx) stops the page scrolling while a finger is on the map; ⤢ full screen, ◎ re-fit;
+  manual pan stops auto-fit until ◎. Scale bar.
+- Stability: `ErrorBoundary` in `app/_layout.tsx`; home never spins forever; 15 s limit on sign-in / contact / start
+  (`actionTimeoutMs`); live screen leaves only on NOT_FOUND; Android back blocked during a hike; "I'm back safe" and
+  "Remove contact" ask to confirm; keyboard taps go through (`keyboardShouldPersistTaps`).
+- Telegram: bot defaults to `hikesafe_almaty_bot` (the missing env var hid the link); Contacts shows 3 steps and
+  polls every 8 s; home shows Telegram status per contact; live alert card says when no contact has Telegram.
+- UI: labelled "‹ Back" header button; live "Trail instruments" (`src/components/stats/`), elevation profile with
+  "you are here", score ring, RiskFlow; plan fact tiles + difficulty badge; contact preview as a Telegram chat;
+  sign-in "Send the code again".
+- e2e without WebGL (headless boxes): `E2E_NO_WEBGL=1 npm run test:e2e` (the off-route test still needs WebGL).
+- Fixes from Elnur's mini-test (2026-12-21): (1) alerts, SOS update, "back safe" and the bot's welcome in the hiker's
+  app language (`AlertLang`, user metadata `lang`, server `store.hiker()`); (2) "Your name" on Contacts →
+  `profiles.display_name` + metadata, `api.updateProfile()` (new in api.ts); (3) dark warning also when the hike
+  STARTS after sunset (`startsInDark`, Open-Meteo sunrise); (4) snow vs rain (`precip`); (5) 30+ min late = at
+  least HIGH (55) in `risk.ts`, as the server alerts then. Needs: redeploy `notify-contacts` AND `telegram-webhook`.

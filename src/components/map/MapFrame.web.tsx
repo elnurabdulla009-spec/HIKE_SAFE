@@ -1,5 +1,5 @@
 // Web version of the map: the shared map page in an <iframe>, talking through postMessage.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { mapHtml, parseMapEvent, type MapFrameProps } from './mapPage.ts';
 
 // The page is loaded from a blob: URL, not `srcdoc`. In a srcdoc frame the address is "about:srcdoc",
@@ -8,7 +8,7 @@ import { mapHtml, parseMapEvent, type MapFrameProps } from './mapPage.ts';
 let pageUrl: string | null = null;
 // Our own site (with the base path, e.g. /HIKE_SAFE) serves MapLibre; the CDN is only a fallback.
 const siteBase = () => `${window.location.origin}${process.env.EXPO_BASE_URL ?? ''}/`;
-const mapPageUrl = () => (pageUrl ??= URL.createObjectURL(new Blob([mapHtml(siteBase())], { type: 'text/html' })));
+const mapPageUrl = () => (pageUrl ??= URL.createObjectURL(new Blob([mapHtml({ site: siteBase(), inline: null })], { type: 'text/html' })));
 
 export function MapFrame({ state, onEvent, height }: MapFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -17,6 +17,9 @@ export function MapFrame({ state, onEvent, height }: MapFrameProps) {
   latest.current = state;
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
+  // A new key = a new iframe: recovers from a lost GPU context (rare, but a blank map in a demo is bad).
+  const [generation, setGeneration] = useState(0);
+  const restarts = useRef(0);
 
   // blob: frames share our origin, so the hike's location never goes to another site.
   const push = () =>
@@ -27,6 +30,11 @@ export function MapFrame({ state, onEvent, height }: MapFrameProps) {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
       const m = parseMapEvent(e.data);
       if (!m) return;
+      if (m.type === 'crash') {
+        ready.current = false;
+        if (restarts.current++ < 3) setGeneration((g) => g + 1);
+        return;
+      }
       if (m.type === 'ready') {
         ready.current = true;
         push();
@@ -43,6 +51,7 @@ export function MapFrame({ state, onEvent, height }: MapFrameProps) {
 
   return (
     <iframe
+      key={generation}
       ref={frame}
       src={mapPageUrl()}
       title="Route map"

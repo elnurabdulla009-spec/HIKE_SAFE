@@ -21,7 +21,9 @@ class FakeServer {
   mode: Mode = 'online';
   /** 'offline' auth: Supabase cannot refresh the token. 'signedOut': no session at all. */
   auth: 'ok' | 'offline' | 'signedOut' = 'ok';
-  tables: Record<string, Row[]> = { hikes: [], incidents: [], location_points: [], trusted_contacts: [] };
+  tables: Record<string, Row[]> = { hikes: [], incidents: [], location_points: [], trusted_contacts: [], profiles: [] };
+  /** auth.updateUser({ data }) lands here, like Supabase's user_metadata. */
+  userMetadata: Record<string, unknown> = {};
   readonly user = { id: 'user-1', email: 'aigerim@example.com' };
 
   client(): SupabaseClient {
@@ -35,7 +37,13 @@ class FakeServer {
             return { data: { session: null }, error: new AuthRetryableFetchError('Failed to fetch', 0) };
           }
           if (server.auth === 'signedOut') return { data: { session: null }, error: null };
-          return { data: { session: { user: server.user } }, error: null };
+          return { data: { session: { user: { ...server.user, user_metadata: server.userMetadata } } }, error: null };
+        },
+        async updateUser(u: { data: Record<string, unknown> }) {
+          if (server.mode === 'hang') return never;
+          if (server.mode === 'offline') return { data: { user: null }, error: new AuthRetryableFetchError('Failed to fetch', 0) };
+          Object.assign(server.userMetadata, u.data);
+          return { data: { user: { ...server.user, user_metadata: server.userMetadata } }, error: null };
         },
       },
       from: (table: string) => new Query(server, table),
@@ -58,7 +66,11 @@ class Query {
   select(_cols?: string, opts?: { head?: boolean }) { if (opts?.head) this.head = true; return this; }
   insert(v: Row) { this.op = 'insert'; this.values = v; return this; }
   private many: Row[] | null = null;
-  upsert(v: Row[], o: { ignoreDuplicates?: boolean }) { assert.equal(o.ignoreDuplicates, true); this.op = 'insert'; this.many = v; return this; }
+  private merge: Row | null = null;
+  upsert(v: Row[] | Row, o: { ignoreDuplicates?: boolean; onConflict?: string }) {
+    if (Array.isArray(v)) { assert.equal(o.ignoreDuplicates, true); this.op = 'insert'; this.many = v; return this; }
+    this.op = 'insert'; this.merge = v; return this; // insert or update by primary key (profiles)
+  }
   update(v: Row) { this.op = 'update'; this.values = v; return this; }
   delete() { this.op = 'delete'; return this; }
   eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
@@ -82,6 +94,11 @@ class Query {
     const visible = this.server.auth === 'ok' ? rows : [];
     const match = (r: Row) => this.filters.every((f) => f(r));
     let out: Row[];
+    if (this.op === 'insert' && this.merge) {
+      const existing = rows.find((x) => x.id === this.merge!.id);
+      if (existing) Object.assign(existing, this.merge); else rows.push({ ...this.merge });
+      return { data: null, error: null };
+    }
     if (this.op === 'insert' && this.many) {
       for (const r of this.many) if (!rows.some((x) => x.id === r.id)) rows.push({ ...r, user_id: this.server.user.id });
       return { data: null, error: null };
@@ -154,6 +171,7 @@ async function setup() {
     battery: async () => null,
     tracking: { async requestPermissions() {}, async start() {}, async stop() {}, async ensure() {} },
     timeoutMs: 40,
+    actionTimeoutMs: 60,
     pollMs: 10,
     fallbackSessionMs: 0,
   });
@@ -350,5 +368,44 @@ describe('real API without network (fake server)', () => {
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(await api.getActiveHike(), null);
     assert.equal(hike.status, 'ACTIVE');
+  });
+});
+
+describe('real API: contacts and Telegram', () => {
+  it('every contact gets a Telegram link even when the build has no EXPO_PUBLIC_TELEGRAM_BOT', async () => {
+    const { api } = await setup();
+    const [c] = await api.listContacts();
+    // The default is the live bot: before, such a build showed "bot not configured" and nobody could connect.
+    assert.equal(c.telegramLink, `https://t.me/${process.env.EXPO_PUBLIC_TELEGRAM_BOT || 'hikesafe_almaty_bot'}?start=x`);
+    assert.equal(c.telegramConnected, false);
+  });
+
+  it('a hanging server cannot freeze "Save contact" or "Start hike"', async () => {
+    const { server, api } = await setup();
+    await api.getSession();
+    server.mode = 'hang';
+    await assert.rejects(api.addContact({ name: 'Dana', phone: '+77011234568' }));
+    await assert.rejects(api.startHike(plan()));
+  });
+});
+
+describe('real API: the hiker\'s name and language for alerts', () => {
+  it('saves the name to the profile (read by the server alert) and name + language to the user', async () => {
+    const { server, api } = await setup();
+    await api.updateProfile({ displayName: '  Elnur ', lang: 'kk' });
+    assert.deepEqual(server.tables.profiles, [{ id: 'user-1', display_name: 'Elnur' }]);
+    assert.deepEqual(server.userMetadata, { display_name: 'Elnur', lang: 'kk' });
+    assert.equal((await api.getSession())?.displayName, 'Elnur');
+    await api.updateProfile({ lang: 'ru' }); // language only: the profile row stays
+    assert.equal(server.userMetadata.lang, 'ru');
+    assert.equal(server.tables.profiles.length, 1);
+  });
+
+  it('an empty name is refused; a hanging server does not freeze "Save name"', async () => {
+    const { server, api } = await setup();
+    await assert.rejects(api.updateProfile({ displayName: '   ' }), /Name is required/);
+    await api.getSession();
+    server.mode = 'hang';
+    await assert.rejects(api.updateProfile({ displayName: 'Elnur' }));
   });
 });

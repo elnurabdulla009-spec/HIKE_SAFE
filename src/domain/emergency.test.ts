@@ -47,9 +47,11 @@ describe('backup SMS text', () => {
   it('SOS: who needs help, route, planned return, last KNOWN position with time and map link, what to do', () => {
     assert.equal(
       buildBackupSms(base),
-      'HIKE SAFE SOS: I need help. Hike: Kok-Zhailau. Planned return 15:00. ' +
-        'Last known position at 13:40 (±12 m): https://maps.google.com/?q=43.15751,77.05872 ' +
-        'Call me. If I do not answer, call 112.',
+      'HIKE SAFE SOS: I need help.\n' +
+        'Hike: Kok-Zhailau. Planned return 15:00.\n' +
+        'Call me. If I do not answer, call 112.\n' +
+        'Last known position at 13:40 (±12 m):\n' +
+        'https://maps.google.com/?q=43.15751,77.05872',
     );
   });
 
@@ -95,8 +97,8 @@ describe('backup SMS text', () => {
   });
 
   it('Russian and Kazakh are translated', () => {
-    assert.match(buildBackupSms({ ...base, lang: 'ru', reason: 'LATE', minutesLate: 40 }), /^HIKE SAFE: я опаздываю\. .*Опаздываю на 40 мин\./);
-    assert.match(buildBackupSms({ ...base, lang: 'kk' }), /^HIKE SAFE SOS: маған көмек керек\. .*Соңғы белгілі орным 13:40 \(±12 м\):/);
+    assert.match(buildBackupSms({ ...base, lang: 'ru', reason: 'LATE', minutesLate: 40 }), /^HIKE SAFE: я опаздываю\.\n.*Опаздываю на 40 мин\./);
+    assert.match(buildBackupSms({ ...base, lang: 'kk' }), /^HIKE SAFE SOS: маған көмек керек\.\n[\s\S]*Соңғы белгілі орным 13:40 \(±12 м\):\nhttps:/);
   });
 
   it('stays short: at most 5 Cyrillic SMS segments', () => {

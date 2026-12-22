@@ -29,6 +29,13 @@ export interface TrustedContact {
   telegramLink: string | null;
 }
 
+/** How the hiker appears in alerts: name and the language contacts get messages in. */
+export interface ProfileUpdate {
+  /** 1–80 characters. */
+  displayName?: string;
+  lang?: 'en' | 'ru' | 'kk';
+}
+
 export interface NewContact {
   name: string;
   phone: string;
@@ -94,6 +101,11 @@ export interface HikeSafeApi {
   requestSignInCode(email: string): Promise<void>;
   verifySignInCode(email: string, code: string): Promise<Session>;
   signOut(): Promise<void>;
+  /**
+   * Saves the hiker's name and/or app language for the server's alerts (the contact sees this name, in this
+   * language). Throws INVALID_INPUT for an empty or too long name. Needs network on the real backend.
+   */
+  updateProfile(p: ProfileUpdate): Promise<void>;
 
   // ── Trusted contacts ──
   listContacts(): Promise<TrustedContact[]>;

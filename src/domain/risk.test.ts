@@ -209,6 +209,19 @@ describe('risk engine', () => {
     assert.equal(r.shouldEscalate, true);
   });
 
+  it('30+ minutes late is at least HIGH (the server alerts the contact then), even when moving normally', () => {
+    for (const late of [30, 35, 46, 49]) {
+      const r = evaluateRisk(input({ now: T0 + (240 + late) * MIN, samples: walk(220 + late, 240 + late) }));
+      assert.equal(r.minutesToReturn, late);
+      assert.ok(r.score >= 55, `${late} min late: ${r.score}`);
+      assert.ok(r.level === 'HIGH' || r.level === 'CRITICAL', `${late} min late: ${r.level}`);
+    }
+    // Less than 30 min late: still the gentle +30 +1 per 2 min (MEDIUM), no jump.
+    const early = evaluateRisk(input({ now: T0 + 260 * MIN, samples: walk(240, 260) }));
+    assert.equal(early.minutesToReturn, 20);
+    assert.equal(early.contributions.find((c) => c.reason === 'RETURN_OVERDUE')?.points, 40);
+  });
+
   it('overdue + GPS lost → HIGH and escalates', () => {
     const r = evaluateRisk(input({ now: T0 + 320 * MIN, samples: walk(0, 60) }));
     assert.ok(r.reasons.includes('RETURN_OVERDUE'));

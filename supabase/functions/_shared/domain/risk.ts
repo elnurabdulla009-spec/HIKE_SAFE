@@ -53,9 +53,12 @@ export const THRESHOLDS = {
   lowBattery: 0.15,
 } as const;
 
+/** Lowest score of the HIGH level (see levelFor). */
+const HIGH_FROM = 55;
+
 export function levelFor(score: number): RiskLevel {
   if (score >= 80) return 'CRITICAL';
-  if (score >= 55) return 'HIGH';
+  if (score >= HIGH_FROM) return 'HIGH';
   if (score >= 30) return 'MEDIUM';
   return 'LOW';
 }
@@ -192,7 +195,10 @@ export function evaluateRisk(input: RiskInput): RiskEvaluation {
 
   const overdueMs = now - hike.plannedReturnAt;
   if (overdueMs > 0) {
-    add('RETURN_OVERDUE', 30 + Math.min(40, Math.floor(overdueMs / MIN / 2)));
+    const points = 30 + Math.min(40, Math.floor(overdueMs / MIN / 2));
+    // From 30 min late the server alerts the contact (escalate_overdue_hikes): the screen must say HIGH then,
+    // not "medium" (46 min late used to show 53 = MEDIUM while the contact was already being alerted).
+    add('RETURN_OVERDUE', overdueMs >= THRESHOLDS.overdueEscalateMs ? Math.max(points, HIGH_FROM) : points);
   } else if (routeProgress) {
     // Not late yet: will the hiker make it back in time from where they are, at their pace?
     if (routeProgress.projectedLateMin > THRESHOLDS.projectedLateMarginMin) {

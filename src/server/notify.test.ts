@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import type { LocationSample } from '../domain/types.ts';
 import { MAX_ATTEMPTS, runNotifyJob, type IncidentForNotify, type NotificationRow, type NotifyStore } from './notify.ts';
 import type { Messenger } from './telegram.ts';
-import { handleTelegramUpdate, BOT_TEXT, type LinkStore } from './webhook.ts';
+import { handleTelegramUpdate, BOT_TEXT, BOT_TEXTS, type LinkStore } from './webhook.ts';
 import { almatyTime, parseStartCode, telegramStartLink } from './telegram.ts';
 
 const MIN = 60_000;
@@ -34,7 +34,7 @@ function fakeStore(over: { incidents?: IncidentForNotify[]; samples?: LocationSa
     },
     async notifications(incidentId) { return notifications.filter((n) => n.incidentId === incidentId); },
     async samples() { return over.samples ?? []; },
-    async hikerName() { return 'Elnur'; },
+    async hiker() { return { name: 'Elnur', lang: 'en' as const }; },
     async saveNotification(row) {
       const i = notifications.findIndex((n) => n.incidentId === row.incidentId && n.contactId === row.contactId && n.kind === row.kind);
       if (i >= 0) notifications[i] = row; else notifications.push(row);
@@ -68,7 +68,7 @@ describe('notify-contacts job', () => {
     const r1 = await runNotifyJob(store, bot, NOW);
     assert.equal(r1.alertsSent, 2);
     const texts = sent.filter((s) => s.text).map((s) => s.text!);
-    assert.match(texts[0], /^HIKE SAFE alert for Aigerim: Elnur planned to return from Big Almaty Lake by 17:15 and is now 45 min late\./);
+    assert.match(texts[0], /^🚨 HIKE SAFE alert for Aigerim\n\nElnur planned to return from Big Almaty Lake by 17:15 and is now 45 min late\./);
     assert.match(texts[0], /Last known location: unknown since 16:00/); // rule 01, Almaty time
     assert.match(texts[0], /openstreetmap\.org\/\?mlat=43\.05061&mlon=76\.98502/);
     assert.deepEqual(sent.filter((s) => s.pin).map((s) => s.pin), [[43.05061, 76.98502], [43.05061, 76.98502]]);
@@ -120,7 +120,7 @@ describe('notify-contacts job', () => {
     assert.equal(r.alertsSent, 2);
     const texts = sent.filter((x) => x.text).map((x) => x.text!);
     assert.equal(texts.length, 2);
-    assert.match(texts[0], /^URGENT UPDATE: Elnur has now pressed SOS in the app\. HIKE SAFE alert for Aigerim:/);
+    assert.match(texts[0], /^‼️ URGENT UPDATE: Elnur has now pressed SOS in the app\.\n\n🚨 HIKE SAFE alert for Aigerim\n/);
     assert.match(texts[0], /Elnur pressed SOS in the app\./);
     assert.equal(notified.inc1, NOW + 5 * MIN, 'notified again after the SOS update was confirmed');
     sent.length = 0;
@@ -210,13 +210,13 @@ describe('telegram helpers', () => {
 
 describe('telegram webhook', () => {
   const CODE = '0123456789abcdef0123456789abcdef';
-  function linkStore() {
+  function linkStore(hikerLang: 'en' | 'ru' | 'kk' = 'en') {
     const links: Record<string, number | null> = { c1: null };
     const store: LinkStore = {
       async findContactByCode(code) { return code === CODE ? { id: 'c1', userId: 'u1', name: 'Aigerim' } : null; },
       async linkChat(contactId, chatId) { links[contactId] = chatId; },
       async unlinkChat(chatId) { let n = 0; for (const k of Object.keys(links)) if (links[k] === chatId) { links[k] = null; n++; } return n; },
-      async hikerName() { return 'Elnur'; },
+      async hiker() { return { name: 'Elnur', lang: hikerLang }; },
     };
     return { store, links };
   }
@@ -249,5 +249,15 @@ describe('telegram webhook', () => {
     await handleTelegramUpdate(msg('/stop'), store, bot);
     assert.equal(links.c1, null);
     assert.equal(sent.at(-1)?.text, BOT_TEXT.stopped);
+  });
+
+  it('the welcome is in the hiker\'s language; help / stop in the contact\'s own Telegram language', async () => {
+    const { store } = linkStore('kk');
+    const { bot, sent } = fakeBot();
+    await handleTelegramUpdate(msg(`/start ${CODE}`), store, bot);
+    assert.equal(sent[0].text, BOT_TEXTS.kk.linked('Elnur', 'Aigerim'));
+    assert.match(sent[0].text!, /112/);
+    await handleTelegramUpdate({ message: { chat: { id: 555, type: 'private' }, text: 'привет', from: { language_code: 'ru' } } }, store, bot);
+    assert.equal(sent.at(-1)?.text, BOT_TEXTS.ru.help);
   });
 });

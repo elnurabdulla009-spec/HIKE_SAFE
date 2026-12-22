@@ -8,7 +8,7 @@
 //
 // The risk text is built by the SAME engine as in the app (evaluateRisk + buildContactAlert),
 // from the GPS points on the server: if the phone died, the message says "location unknown".
-import { buildBackSafeMessage, buildContactAlert } from '../domain/contactMessage.ts';
+import { buildBackSafeMessage, buildContactAlert, buildSosUpdateLine, type AlertLang } from '../domain/contactMessage.ts';
 import { evaluateRisk, usableSamples } from '../domain/risk.ts';
 import type { Hike, LocationSample, RiskReason } from '../domain/types.ts';
 import { almatyTime, type Messenger } from './telegram.ts';
@@ -52,7 +52,8 @@ export interface NotifyStore {
   connectedContacts(userId: string): Promise<ConnectedContact[]>;
   notifications(incidentId: string): Promise<NotificationRow[]>;
   samples(hikeId: string, since: number): Promise<LocationSample[]>;
-  hikerName(userId: string): Promise<string>;
+  /** How contacts see the hiker: name (profile, else the e-mail's first part) and the hiker's app language. */
+  hiker(userId: string): Promise<{ name: string; lang: AlertLang }>;
   saveNotification(row: NotificationRow): Promise<void>;
   markContactNotified(incidentId: string, at: number): Promise<void>;
 }
@@ -66,8 +67,8 @@ export interface NotifyResult {
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
 
 /** First line of the SOS update to a contact who already got the overdue alert. */
-export function sosUpdateLine(hikerName: string): string {
-  return `URGENT UPDATE: ${hikerName} has now pressed SOS in the app.`;
+export function sosUpdateLine(hikerName: string, lang?: AlertLang): string {
+  return buildSosUpdateLine(hikerName, lang);
 }
 
 export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: number): Promise<NotifyResult> {
@@ -106,7 +107,7 @@ export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: numb
     // The server may know less than the phone did (e.g. no points since it died); keep the device's SOS.
     if (incident.reasons.includes('MANUAL_SOS') && !evaluation.reasons.includes('MANUAL_SOS')) evaluation.reasons.push('MANUAL_SOS');
     const lastFix = usableSamples(samples, now).at(-1) ?? null;
-    const hikerName = await store.hikerName(incident.userId);
+    const { name: hikerName, lang } = await store.hiker(incident.userId);
 
     let anySent = false;
     for (const { c, kind } of pending) {
@@ -120,8 +121,9 @@ export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: numb
         lastFixAt: lastFix?.timestamp ?? null,
         lastFixPosition: lastFix ? { lat: lastFix.lat, lng: lastFix.lng } : null,
         formatTime: almatyTime,
+        lang,
       });
-      const text = kind === 'SOS' ? `${sosUpdateLine(hikerName)} ${alertText}` : alertText;
+      const text = kind === 'SOS' ? `${sosUpdateLine(hikerName, lang)}\n\n${alertText}` : alertText;
       try {
         await bot.sendMessage(c.telegramChatId, text);
         anySent = true;
@@ -153,13 +155,13 @@ export async function runNotifyJob(store: NotifyStore, bot: Messenger, now: numb
     const alerted = done.filter((n) => n.kind !== 'RESOLVED' && n.sentAt !== null).map((n) => n.contactId);
     if (alerted.length === 0) continue;
     const contacts = (await store.connectedContacts(incident.userId)).filter((c) => alerted.includes(c.id));
-    const hikerName = await store.hikerName(incident.userId);
+    const { name: hikerName, lang } = await store.hiker(incident.userId);
     for (const c of contacts) {
       const previous = done.find((n) => n.contactId === c.id && n.kind === 'RESOLVED');
       if (previous && (previous.sentAt !== null || previous.attempts >= MAX_ATTEMPTS)) continue;
       try {
         await bot.sendMessage(c.telegramChatId, buildBackSafeMessage({
-          hikerName, destination: incident.hike.destination, resolvedAt: incident.resolvedAt, formatTime: almatyTime,
+          hikerName, destination: incident.hike.destination, resolvedAt: incident.resolvedAt, formatTime: almatyTime, lang,
         }));
         result.backSafeSent++;
         await store.saveNotification({ incidentId: incident.id, contactId: c.id, kind: 'RESOLVED', attempts: (previous?.attempts ?? 0) + 1, sentAt: now, lastError: null });

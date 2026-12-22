@@ -1,6 +1,7 @@
 // Data access for the Edge Functions through the Supabase Data API (PostgREST) with the SERVICE ROLE key.
 // The service role bypasses RLS, so this code runs ONLY on the server (Edge Functions), never in the app.
 // Plain fetch, no SDK, so the same code runs in Deno and in Node tests.
+import type { AlertLang } from '../domain/contactMessage.ts';
 import type { LatLng, RiskReason } from '../domain/types.ts';
 import type { ConnectedContact, IncidentForNotify, NotificationKind, NotificationRow, NotifyStore } from './notify.ts';
 import type { LinkStore } from './webhook.ts';
@@ -76,13 +77,21 @@ const toIncident = (r: IncidentRow): IncidentForNotify => ({
   },
 });
 
-/** Display name from the profile, else the first part of the e-mail, else a neutral fallback. */
-async function hikerName(rest: Rest, userId: string): Promise<string> {
+/**
+ * How contacts see the hiker. Name: the profile's display name (set in the app), else the first part of the
+ * e-mail, else a neutral fallback. Language: the app language the hiker last used (kept in the user's metadata
+ * by the app), else English.
+ */
+async function hikerProfile(rest: Rest, userId: string): Promise<{ name: string; lang: AlertLang }> {
   const [profile] = await rest.get<{ display_name: string }>(`profiles?id=eq.${id(userId)}&select=display_name`);
-  if (profile?.display_name) return profile.display_name;
-  const user = await rest.admin<{ email?: string }>(`users/${id(userId)}`);
+  const user = await rest.admin<{ email?: string; user_metadata?: { lang?: unknown; display_name?: unknown } }>(`users/${id(userId)}`);
+  const meta = user?.user_metadata ?? {};
+  const lang: AlertLang = meta.lang === 'ru' || meta.lang === 'kk' ? meta.lang : 'en';
+  const metaName = typeof meta.display_name === 'string' ? meta.display_name.trim() : '';
+  if (profile?.display_name) return { name: profile.display_name, lang };
+  if (metaName) return { name: metaName, lang };
   const raw = user?.email?.split('@')[0] ?? '';
-  return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Your hiker';
+  return { name: raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Your hiker', lang };
 }
 
 export function postgrestNotifyStore(rest: Rest): NotifyStore {
@@ -115,7 +124,7 @@ export function postgrestNotifyStore(rest: Rest): NotifyStore {
       );
       return rows.map((r) => ({ lat: r.lat, lng: r.lng, timestamp: Date.parse(r.recorded_at), accuracy: r.accuracy_m }));
     },
-    hikerName: (userId) => hikerName(rest, userId),
+    hiker: (userId) => hikerProfile(rest, userId),
     async saveNotification(n) {
       await rest.upsert('notifications', 'incident_id,contact_id,kind', {
         incident_id: n.incidentId, contact_id: n.contactId, kind: n.kind, attempts: n.attempts,
@@ -143,6 +152,6 @@ export function postgrestLinkStore(rest: Rest): LinkStore {
     async unlinkChat(chatId) {
       return (await rest.patch(`trusted_contacts?telegram_chat_id=eq.${chatId}`, { telegram_chat_id: null })).length;
     },
-    hikerName: (userId) => hikerName(rest, userId),
+    hiker: (userId) => hikerProfile(rest, userId),
   };
 }

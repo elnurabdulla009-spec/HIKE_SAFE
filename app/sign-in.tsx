@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../src/data/index.ts';
 import { mockApi } from '../src/data/mockApi.ts';
 import { Body, Button, Card, ErrorText, Field, Screen, Title } from '../src/components/ui.tsx';
@@ -12,6 +12,14 @@ export default function SignIn() {
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Email can take a while (or land in Spam): a new code may be asked for after a short wait.
+  const [cooldown, setCooldown] = useState(0);
+  const [resent, setResent] = useState(false);
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -37,7 +45,7 @@ export default function SignIn() {
             autoCapitalize="none" keyboardType="email-address" autoComplete="email" />
           <ErrorText message={error} />
           <Button title={t.signIn.sendCode} busy={busy}
-            onPress={() => run(async () => { await api.requestSignInCode(email.trim()); setStep('code'); })} />
+            onPress={() => run(async () => { await api.requestSignInCode(email.trim()); setStep('code'); setCooldown(60); setResent(false); })} />
         </>
       ) : (
         <>
@@ -53,6 +61,9 @@ export default function SignIn() {
               if (router.canDismiss()) router.dismissAll();
               router.replace('/');
             })} />
+          {resent && <Body muted>{t.signIn.resent}</Body>}
+          <Button title={cooldown > 0 ? t.signIn.resendIn(cooldown) : t.signIn.resend} variant="secondary" disabled={cooldown > 0 || busy}
+            onPress={() => run(async () => { await api.requestSignInCode(email.trim()); setCooldown(60); setResent(true); })} />
           <Button title={t.signIn.otherEmail} variant="secondary" onPress={() => { setStep('email'); setCode(''); setError(null); }} />
         </>
       )}

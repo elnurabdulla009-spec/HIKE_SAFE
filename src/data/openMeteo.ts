@@ -23,11 +23,11 @@ const coord = (v: number) => v.toFixed(4);
 export async function fetchForecast(p: LatLng, elevationM: number): Promise<Forecast> {
   const url = 'https://api.open-meteo.com/v1/forecast'
     + `?latitude=${coord(p.lat)}&longitude=${coord(p.lng)}&elevation=${Math.round(elevationM)}`
-    + '&hourly=temperature_2m,precipitation_probability,wind_speed_10m,weather_code&daily=sunset'
+    + '&hourly=temperature_2m,precipitation_probability,wind_speed_10m,weather_code&daily=sunrise,sunset'
     + '&timeformat=unixtime&timezone=GMT&forecast_days=2';
   const j = (await getJson(url)) as {
     hourly: { time: number[]; temperature_2m: number[]; precipitation_probability: (number | null)[]; wind_speed_10m: number[]; weather_code: number[] };
-    daily: { sunset: number[] };
+    daily: { sunset: number[]; sunrise?: number[] };
   };
   return {
     time: j.hourly.time.map((s) => s * 1000),
@@ -36,6 +36,7 @@ export async function fetchForecast(p: LatLng, elevationM: number): Promise<Fore
     wind: j.hourly.wind_speed_10m,
     code: j.hourly.weather_code,
     sunsets: j.daily.sunset.map((s) => s * 1000),
+    sunrises: (j.daily.sunrise ?? []).map((s) => s * 1000),
   };
 }
 

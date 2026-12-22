@@ -63,3 +63,42 @@ describe('elevation profile', () => {
     assert.equal(profileOf([TRAILS[0].route[0]], [1]), null);
   });
 });
+
+describe('hike weather: darkness and snow', () => {
+  // Almaty, December: sunrise ~03:10 UTC (08:10 local), sunset ~11:20 UTC (16:20 local).
+  const D0 = Date.UTC(2026, 11, 21, 0, 0);
+  const day = (h: number) => D0 + h * H;
+  const winter = (over: Partial<Forecast> = {}): Forecast => ({
+    time: Array.from({ length: 48 }, (_, i) => D0 + i * H),
+    temperature: Array.from({ length: 48 }, () => -15),
+    rainChance: Array.from({ length: 48 }, () => 99),
+    wind: Array.from({ length: 48 }, () => 10),
+    code: Array.from({ length: 48 }, () => 73),
+    sunrises: [day(3.2), day(27.2)],
+    sunsets: [day(11.3), day(35.3)],
+    ...over,
+  });
+
+  it('a hike started in the evening (after sunset) is in the dark, not "fine until tomorrow\'s sunset"', () => {
+    const w = summarizeForecast(winter(), day(15), day(23))!; // 20:00 → 04:00 local
+    assert.equal(w.startsInDark, true);
+    assert.equal(w.afterDark, true);
+    assert.equal(w.sunrise, day(27.2));
+  });
+
+  it('a daytime hike that ends after sunset is in the dark; one that ends before is not', () => {
+    assert.equal(summarizeForecast(winter(), day(6), day(14))!.afterDark, true); // 11:00 → 19:00 local
+    const ok = summarizeForecast(winter(), day(4), day(9))!; // 09:00 → 14:00 local
+    assert.equal(ok.afterDark, false);
+    assert.equal(ok.startsInDark, false);
+  });
+
+  it('-15 °C with 99 % precipitation is snow, never rain', () => {
+    assert.equal(summarizeForecast(winter(), day(4), day(9))!.precip, 'snow');
+    // Frost but no weather code for snow or rain: still snow (too cold for rain).
+    assert.equal(summarizeForecast(winter({ code: Array.from({ length: 48 }, () => 3) }), day(4), day(9))!.precip, 'snow');
+    // Warm with rain showers: rain.
+    const warm = winter({ temperature: Array.from({ length: 48 }, () => 12), code: Array.from({ length: 48 }, () => 80) });
+    assert.equal(summarizeForecast(warm, day(4), day(9))!.precip, 'rain');
+  });
+});
